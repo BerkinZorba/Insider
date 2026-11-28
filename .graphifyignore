@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+.venv/
+__pycache__/
+coverage/
+*.lock
+pnpm-lock.yaml
+yarn.lock
+*.min.js
+*.min.css
+*.map
+*.log
+.env*
+graphify-out/
+.graphify_*
