@@ -2,12 +2,12 @@
 
 ## Current Focus
 
-[~] Milestone 0, task 0.1. Start with `scripts/bootstrap_test.sh` and confirm it fails before creating the Go module. Read only the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs.
+[ ] Next is Milestone 1, task 1.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the migration and domain tests.
 
 ## Milestone 0 — Bootstrap
 
-- [ ] 0.1 Module, process skeleton and Compose
-- [ ] Milestone 0 gate
+- [x] 0.1 Module, process skeleton and Compose
+- [x] Milestone 0 gate
 
 ## Milestone 1 — Migrations, domain and repository
 

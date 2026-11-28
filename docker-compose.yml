@@ -1,0 +1,64 @@
+x-app: &app
+  build: .
+  image: insider-app:local
+  pull_policy: build
+
+x-database-url: &database-url postgres://insider:insider@db:5432/insider?sslmode=disable
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: insider
+      POSTGRES_USER: insider
+      POSTGRES_PASSWORD: insider
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    image: migrate/migrate:v4.19.1
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    command: ["-path", "/migrations", "-database", *database-url, "up"]
+
+  provider-mock:
+    <<: *app
+    command: ["/app/provider-mock"]
+    expose:
+      - "8081"
+
+  api:
+    <<: *app
+    command: ["/app/api"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: *database-url
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  worker:
+    <<: *app
+    command: ["/app/worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      provider-mock:
+        condition: service_started
+    environment:
+      DATABASE_URL: *database-url
+      PROVIDER_URL: ${PROVIDER_URL:-http://provider-mock:8081/}
+    expose:
+      - "9091"
+
+volumes:
+  db-data:
