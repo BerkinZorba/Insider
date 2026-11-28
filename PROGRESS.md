@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-[ ] Next is Milestone 1, task 1.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the migration and domain tests.
+[ ] Next is Milestone 1, task 1.2. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the atomic-write and read tests.
 
 ## Milestone 0 — Bootstrap
 
@@ -11,7 +11,7 @@
 
 ## Milestone 1 — Migrations, domain and repository
 
-- [ ] 1.1 Schema and domain
+- [x] 1.1 Schema and domain
 - [ ] 1.2 Atomic writes and reads
 - [ ] Milestone 1 gate
 
