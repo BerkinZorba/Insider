@@ -148,11 +148,11 @@ func newID() string {
 	return id.String()
 }
 
-const selectNotificationsSQL = `
-	SELECT id, batch_id, batch_position, recipient, channel, content, priority, status, correlation_id,
+const notificationColumnsSQL = `id, batch_id, batch_position, recipient, channel, content, priority, status, correlation_id,
 		attempt_count, available_at, scheduled_at, lease_token, lease_expires_at, provider_message_id,
-		failure_reason, dead_lettered_at, created_at, updated_at
-	FROM notifications`
+		failure_reason, dead_lettered_at, created_at, updated_at`
+
+const selectNotificationsSQL = "SELECT " + notificationColumnsSQL + " FROM notifications"
 
 // Get reads the current notification state.
 func (p *Postgres) Get(ctx context.Context, id string) (domain.Notification, error) {

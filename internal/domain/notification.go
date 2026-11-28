@@ -54,6 +54,13 @@ type Notification struct {
 	UpdatedAt         time.Time
 }
 
+// Claim is a processing notification and its lease credentials.
+type Claim struct {
+	Notification Notification
+	Token        string
+	ExpiresAt    time.Time
+}
+
 // CreateInput is the notification content accepted for creation.
 type CreateInput struct {
 	Recipient   string
