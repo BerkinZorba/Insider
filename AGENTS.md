@@ -13,13 +13,12 @@ Rules:
 - A committed graphify-out/graph.json is rewritten whole on every build, so a large diff to it in a pull request is expected. Do not flag it as churn or suggest skipping the graph rebuild or its hooks.
 
 ## Project Commands
-
-- Test: TBD
-- Lint/Typecheck: TBD
+- Build/Boot: `docker compose up -d --build`
+- Test: `go test -race ./...`
+- Lint/Check: `go vet ./... && golangci-lint run ./...`
 
 ## Token & Workflow Rules
-
-1. **Graph First:** Query graph before search or reads. Read only graph hits.
-2. **Superpowers Discipline:** brainstorming > writing-plans (docs/plans/) > test-driven-development > verification-before-completion.
-3. **Single-Session Execution:** Inline executing-plans; subagent-driven-development for large independent tasks.
-4. **Compact Outputs:** Target tests. Omit full logs.
+1. Read `PROGRESS.md` and active milestone in `docs/plans/001-implementation-plan.md` first.
+2. Query `graphify-out/graph.json` before raw reads (`query`/`path`/`explain`).
+3. Test -> implement -> `go test -race <pkg>` -> `go vet ./...` -> `graphify update .` -> update `PROGRESS.md`.
+4. Target package tests. Run `go test -race ./...` at milestones.

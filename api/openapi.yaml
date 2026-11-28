@@ -1,0 +1,408 @@
+openapi: 3.0.3
+info:
+  title: Insider One Notification API
+  version: 1.0.0
+  description: Asynchronous SMS, email and push notification management for the assessment.
+servers:
+  - url: http://localhost:8080
+tags:
+  - name: Notifications
+  - name: Operations
+paths:
+  /notifications:
+    post:
+      tags: [Notifications]
+      operationId: createNotification
+      summary: Accept one notification for asynchronous delivery
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateNotification'}
+      responses:
+        '202':
+          description: Accepted or replayed idempotent response.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+            Location:
+              description: Relative URL of the accepted notification.
+              schema: {type: string, example: /notifications/47ca4493-e3f9-4df3-bd71-d07e600c58c5}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AcceptedNotification'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: List notifications newest first with keyset pagination
+      description: >
+        All filters combine with AND. On later pages reuse the same filters.
+        A cursor represents the previous page's last (created_at, id) tuple.
+        Results are live, so status changes can affect membership between pages.
+        Absence of next_cursor means the scan is complete.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationID'
+        - name: status
+          in: query
+          schema: {$ref: '#/components/schemas/Status'}
+        - name: channel
+          in: query
+          schema: {$ref: '#/components/schemas/Channel'}
+        - name: batch_id
+          in: query
+          schema: {type: string, format: uuid}
+        - name: created_from
+          in: query
+          description: Inclusive RFC3339 creation time.
+          schema: {type: string, format: date-time}
+        - name: created_before
+          in: query
+          description: Exclusive RFC3339 creation time. Must exceed created_from when both are set.
+          schema: {type: string, format: date-time}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - name: cursor
+          in: query
+          description: Opaque URL-safe, unpadded base64 token bound to the original filters and sort order.
+          schema: {type: string, minLength: 1, maxLength: 512, pattern: '^[A-Za-z0-9_-]+$'}
+      responses:
+        '200':
+          description: A page of matching notifications.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /notifications/batches:
+    post:
+      tags: [Notifications]
+      operationId: createBatch
+      summary: Accept a batch of 1 to 1000 notifications atomically
+      description: Validation failure on any item rejects the entire batch and identifies the item by zero-based index.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateBatch'}
+      responses:
+        '202':
+          description: Accepted or replayed idempotent response.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+            Location:
+              description: Relative URL of the accepted batch.
+              schema: {type: string, example: /notifications/batches/47ca4493-e3f9-4df3-bd71-d07e600c58c5}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AcceptedBatch'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /notifications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/NotificationID'
+    get:
+      tags: [Notifications]
+      operationId: getNotification
+      summary: Get a notification and its current delivery status
+      parameters:
+        - $ref: '#/components/parameters/CorrelationID'
+      responses:
+        '200': {$ref: '#/components/responses/NotificationFound'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /notifications/batches/{batch_id}:
+    get:
+      tags: [Notifications]
+      operationId: getBatchStatus
+      summary: Get the batch status and counts by notification status
+      parameters:
+        - $ref: '#/components/parameters/CorrelationID'
+        - name: batch_id
+          in: path
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Batch status and counts from one read snapshot.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BatchStatus'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /notifications/{id}/cancel:
+    post:
+      tags: [Notifications]
+      operationId: cancelNotification
+      summary: Cancel a notification that is awaiting a claim
+      description: Pending, queued, retrying and scheduled notifications may be cancelled. A repeat for a cancelled row returns 200. A claimed, delivered or failed row yields 409.
+      parameters:
+        - $ref: '#/components/parameters/NotificationID'
+        - $ref: '#/components/parameters/CorrelationID'
+      responses:
+        '200': {$ref: '#/components/responses/NotificationFound'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /health:
+    get:
+      tags: [Operations]
+      operationId: health
+      summary: Check API readiness
+      responses:
+        '200':
+          description: Database reachable and required migrations applied.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              example: {status: ok}
+        '503':
+          description: Database or migration check failed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+              example: {status: unavailable}
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: metrics
+      summary: Read Prometheus metrics
+      description: >
+        Scrape API and worker targets separately. API exposes notifications_queue_depth{channel}
+        and notifications_queue_depth_up. Worker exposes notifications_delivery_attempts_total{channel,outcome}
+        (outcomes accepted, transient, permanent, unknown) and notifications_delivery_duration_seconds{channel}
+        (histogram). Rate of accepted and nonaccepted attempts measures success and failure.
+      responses:
+        '200':
+          description: Prometheus exposition, version 0.0.4.
+          content:
+            text/plain:
+              schema: {type: string}
+              example: 'notifications_queue_depth{channel="sms"} 12'
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  parameters:
+    NotificationID:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Scoped to the create operation. Matching canonical requests replay the original 202 and resource; changed input yields 409.
+      schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._~-]+$'}
+    CorrelationID:
+      name: X-Correlation-ID
+      in: header
+      description: Optional request trace identifier. The API generates one if omitted.
+      schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._~-]+$'}
+  headers:
+    CorrelationID:
+      description: Correlation ID for this HTTP request.
+      schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._~-]+$'}
+  responses:
+    NotificationFound:
+      description: Current notification representation.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Notification'}
+    BadRequest:
+      description: Invalid JSON, UUID, input, filter, cursor or header.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example: {code: invalid_request, message: Invalid field, correlation_id: request-123, field: 'notifications[0].content'}
+    NotFound:
+      description: The notification or batch does not exist.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Conflict:
+      description: Idempotency key used with different input, or cancellation cannot win the claim/state race.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    TooLarge:
+      description: Request body exceeds 128 MiB.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    UnsupportedMediaType:
+      description: Request Content-Type must be application/json.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Unavailable:
+      description: Required storage or service unavailable.
+      headers:
+        X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Channel:
+      type: string
+      enum: [sms, email, push]
+    Priority:
+      type: string
+      enum: [high, normal, low]
+    Status:
+      type: string
+      description: Delivered means accepted by the external provider. Scheduled is used if the optional scheduling feature ships.
+      enum: [pending, scheduled, queued, processing, delivered, retrying, failed, cancelled]
+    CreateNotification:
+      type: object
+      additionalProperties: false
+      required: [recipient, channel, content, priority]
+      description: >
+        Count Unicode code points. Reject invalid UTF-8, NUL characters, all-whitespace
+        content, leading/trailing recipient whitespace, unknown fields and trailing JSON.
+        Email must be a bare address and push a non-whitespace opaque token.
+      properties:
+        recipient: {type: string, minLength: 1, maxLength: 512}
+        channel: {$ref: '#/components/schemas/Channel'}
+        content: {type: string, minLength: 1, maxLength: 10000}
+        priority: {$ref: '#/components/schemas/Priority'}
+      oneOf:
+        - properties:
+            channel: {enum: [sms]}
+            recipient: {pattern: '^\+[1-9][0-9]{1,14}$'}
+            content: {maxLength: 160}
+        - properties:
+            channel: {enum: [email]}
+            recipient: {format: email, maxLength: 254, pattern: '^[^\s<>@]+@[^\s<>@]+$'}
+            content: {maxLength: 10000}
+        - properties:
+            channel: {enum: [push]}
+            recipient: {pattern: '^\S+$'}
+            content: {maxLength: 200}
+    CreateBatch:
+      type: object
+      additionalProperties: false
+      required: [notifications]
+      properties:
+        notifications:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/CreateNotification'}
+    AcceptedNotification:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, enum: [pending]}
+        created_at: {type: string, format: date-time}
+    AcceptedBatch:
+      type: object
+      required: [batch_id, notification_ids, created_at]
+      properties:
+        batch_id: {type: string, format: uuid}
+        notification_ids:
+          description: IDs in request order.
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+    Notification:
+      type: object
+      required: [id, recipient, channel, content, priority, status, attempt_count, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        batch_id: {type: string, format: uuid}
+        recipient: {type: string}
+        channel: {$ref: '#/components/schemas/Channel'}
+        content: {type: string}
+        priority: {$ref: '#/components/schemas/Priority'}
+        status: {$ref: '#/components/schemas/Status'}
+        attempt_count: {type: integer, minimum: 0, maximum: 5}
+        provider_message_id: {type: string, minLength: 1}
+        failure_reason:
+          type: string
+          enum: [permanent_provider_error, retry_exhausted, delivery_unknown]
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    BatchStatus:
+      type: object
+      description: Completed means all members are delivered, failed or cancelled.
+      required: [batch_id, status, total, counts, created_at]
+      properties:
+        batch_id: {type: string, format: uuid}
+        status: {type: string, enum: [in_progress, completed]}
+        total: {type: integer, minimum: 1, maximum: 1000}
+        counts: {$ref: '#/components/schemas/StatusCounts'}
+        created_at: {type: string, format: date-time}
+    StatusCounts:
+      type: object
+      required: [pending, scheduled, queued, processing, delivered, retrying, failed, cancelled]
+      properties:
+        pending: {$ref: '#/components/schemas/Count'}
+        scheduled: {$ref: '#/components/schemas/Count'}
+        queued: {$ref: '#/components/schemas/Count'}
+        processing: {$ref: '#/components/schemas/Count'}
+        delivered: {$ref: '#/components/schemas/Count'}
+        retrying: {$ref: '#/components/schemas/Count'}
+        failed: {$ref: '#/components/schemas/Count'}
+        cancelled: {$ref: '#/components/schemas/Count'}
+    Count:
+      type: integer
+      minimum: 0
+      maximum: 1000
+    NotificationPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: '#/components/schemas/Notification'}
+        next_cursor: {type: string, minLength: 1, maxLength: 512}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok, unavailable]}
+    Error:
+      type: object
+      required: [code, message, correlation_id]
+      properties:
+        code:
+          type: string
+          enum: [invalid_request, not_found, idempotency_conflict, illegal_state, payload_too_large, unsupported_media_type, unavailable]
+        message: {type: string, minLength: 1}
+        correlation_id: {type: string, minLength: 1, maxLength: 128}
+        field: {type: string}
