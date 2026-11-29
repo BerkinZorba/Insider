@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -137,5 +138,32 @@ func assertContractResponse(t *testing.T, input *openapi3filter.RequestValidatio
 	response.SetBodyBytes(w.Body.Bytes())
 	if err := openapi3filter.ValidateResponse(t.Context(), response); err != nil {
 		t.Fatalf("response is outside the contract: %v", err)
+	}
+}
+
+func TestContractOperations(t *testing.T) {
+	doc, router := loadContract(t)
+	for _, tc := range []struct {
+		path, operation string
+		status          int
+		err             error
+	}{
+		{"/health", "health", http.StatusOK, nil},
+		{"/health", "health", http.StatusServiceUnavailable, repository.ErrNotFound},
+		{"/metrics", "metrics", http.StatusOK, nil},
+	} {
+		t.Run(fmt.Sprintf("%s/%d", tc.operation, tc.status), func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, doc.Servers[0].URL+tc.path, nil)
+			route, params, err := router.FindRoute(r)
+			if err != nil || route.Operation.OperationID != tc.operation {
+				t.Fatalf("unexpected OpenAPI operation: %v, %v", route, err)
+			}
+			input := &openapi3filter.RequestValidationInput{Request: r, PathParams: params, Route: route}
+			if err := openapi3filter.ValidateRequest(t.Context(), input); err != nil {
+				t.Fatal(err)
+			}
+			handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t, err: tc.err}})
+			assertContractResponse(t, input, serve(handler, r), tc.status)
+		})
 	}
 }

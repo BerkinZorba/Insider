@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BerkinZorba/Insider/internal/delivery"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/BerkinZorba/Insider/internal/queue"
 	"github.com/BerkinZorba/Insider/internal/ratelimit"
 	"github.com/BerkinZorba/Insider/internal/repository"
@@ -20,7 +21,7 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	logger := observability.NewLogger(os.Stdout)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, logger); err != nil {
@@ -51,7 +52,7 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	defer cancelStartup()
 	repo, err := repository.Open(startup, dsn)
 	if err != nil {
-		return err
+		return errors.New("could not configure PostgreSQL storage")
 	}
 	defer func() {
 		if !errors.Is(runErr, queue.ErrShutdownTimeout) {
@@ -59,11 +60,11 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 		}
 	}()
 	if err := repo.Ready(startup); err != nil {
-		return err
+		return errors.New("PostgreSQL readiness check failed")
 	}
 	pool, err := pgxpool.NewWithConfig(startup, config)
 	if err != nil {
-		return err
+		return errors.New("could not configure PostgreSQL rate limiter")
 	}
 	defer func() {
 		if !errors.Is(runErr, queue.ErrShutdownTimeout) {
@@ -73,9 +74,11 @@ func run(ctx context.Context, logger *slog.Logger) (runErr error) {
 	cancelStartup()
 
 	worker := queue.NewWorker(repo, ratelimit.NewPostgres(pool), webhook, logger)
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", worker.MetricsHandler())
 	server := &http.Server{
 		Addr:              ":9091",
-		Handler:           http.NewServeMux(),
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	listener, err := net.Listen("tcp", server.Addr)

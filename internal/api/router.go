@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"log/slog"
 	"net/http"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
@@ -16,6 +17,8 @@ type createRepository interface {
 
 type notificationRepository interface {
 	createRepository
+	Ready(context.Context) error
+	QueueDepth(context.Context) (map[domain.Channel]int64, error)
 	Get(ctx context.Context, id string) (domain.Notification, error)
 	GetBatch(ctx context.Context, id string) (repository.BatchStatus, error)
 	Cancel(ctx context.Context, id string) (domain.Notification, error)
@@ -25,12 +28,18 @@ type notificationRepository interface {
 // Dependencies supplies the storage used by the HTTP routes.
 type Dependencies struct {
 	Repository notificationRepository
+	Logger     *slog.Logger
 }
 
-// NewHandler constructs the notification routes.
+// NewHandler constructs the notification and operations routes.
 func NewHandler(deps Dependencies) http.Handler {
-	create := createHandler{repository: deps.Repository}
+	logger := deps.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	create := createHandler{repository: deps.Repository, logger: logger}
 	notifications := notificationHandler{repository: deps.Repository}
+	ops := operationsHandler{repository: deps.Repository}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notifications", create.create)
 	mux.HandleFunc("POST /notifications/batches", create.createBatch)
@@ -38,6 +47,8 @@ func NewHandler(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /notifications/{id}", withCorrelation(notifications.notificationOperation(notificationRepository.Get)))
 	mux.HandleFunc("GET /notifications/batches/{batch_id}", withCorrelation(notifications.getBatchStatus))
 	mux.HandleFunc("POST /notifications/{id}/cancel", withCorrelation(notifications.notificationOperation(notificationRepository.Cancel)))
+	mux.HandleFunc("GET /health", ops.health)
+	mux.HandleFunc("GET /metrics", ops.metrics)
 	return mux
 }
 

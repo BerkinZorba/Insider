@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"regexp"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/transform"
 )
@@ -25,6 +27,7 @@ var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
 type createHandler struct {
 	repository createRepository
+	logger     *slog.Logger
 }
 
 type createPayload struct {
@@ -54,6 +57,8 @@ func (h createHandler) create(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, createFailure(err))
 		return
 	}
+	observability.NotificationLogger(h.logger, payload.correlationID, accepted.ID, input.Channel).
+		Info("notification accepted", "outcome", "accepted")
 	w.Header().Set("Location", "/notifications/"+accepted.ID)
 	writeJSON(w, http.StatusAccepted, accepted)
 }
@@ -78,6 +83,8 @@ func (h createHandler) createBatch(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, createFailure(err))
 		return
 	}
+	h.logger.Info("notification batch accepted", "correlation_id", payload.correlationID,
+		"batch_id", accepted.BatchID, "outcome", "accepted")
 	w.Header().Set("Location", "/notifications/batches/"+accepted.BatchID)
 	writeJSON(w, http.StatusAccepted, accepted)
 }

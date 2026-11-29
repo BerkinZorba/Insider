@@ -3,14 +3,15 @@ package queue
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"math/rand"
+	"net/http"
 	"sync"
 	"time"
 
 	"github.com/BerkinZorba/Insider/internal/delivery"
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/BerkinZorba/Insider/internal/ratelimit"
 	"github.com/BerkinZorba/Insider/internal/repository"
 )
@@ -64,10 +65,16 @@ type Worker struct {
 	limiter *ratelimit.Postgres
 	sender  Sender
 	logger  *slog.Logger
+	metrics *observability.DeliveryMetrics
 }
 
 func NewWorker(store *repository.Postgres, limiter *ratelimit.Postgres, sender Sender, logger *slog.Logger) *Worker {
-	return &Worker{store: store, limiter: limiter, sender: sender, logger: logger}
+	return &Worker{store: store, limiter: limiter, sender: sender, logger: logger, metrics: observability.NewDeliveryMetrics()}
+}
+
+// MetricsHandler exposes this worker's Prometheus metrics.
+func (w *Worker) MetricsHandler() http.Handler {
+	return w.metrics.Handler()
 }
 
 // Run stops intake on cancellation and gives already started work time to finish.
@@ -110,7 +117,7 @@ func (w *Worker) runChannel(intake, work context.Context, channel domain.Channel
 			if intake.Err() != nil {
 				return
 			}
-			w.logger.Warn("claim notification", "channel", channel, "error", err)
+			w.logger.Warn("claim notification failed", "channel", channel)
 			select {
 			case <-intake.Done():
 				return
@@ -126,17 +133,17 @@ func (w *Worker) runChannel(intake, work context.Context, channel domain.Channel
 }
 
 func (w *Worker) process(intake, work context.Context, claim domain.Claim) {
-	log := w.logger.With("notification_id", claim.Notification.ID,
-		"correlation_id", claim.Notification.CorrelationID, "channel", claim.Notification.Channel)
-	attempt, result, err := w.dispatch(intake, work, claim, log)
+	n := claim.Notification
+	log := observability.NotificationLogger(w.logger, n.CorrelationID, n.ID, n.Channel)
+	attempt, result, duration, err := w.dispatch(intake, work, claim, log)
 	dbCtx, cancelDB := context.WithTimeout(work, dbOperationLimit)
 	defer cancelDB()
 	if err != nil {
 		if intake.Err() == nil && !errors.Is(err, repository.ErrStaleClaim) {
-			log.Warn("dispatch deferred", "error", err)
+			log.Warn("dispatch deferred")
 		}
 		if err := w.store.ReleaseClaim(dbCtx, claim); err != nil && !errors.Is(err, repository.ErrStaleClaim) {
-			log.Warn("release unstarted notification", "error", err)
+			log.Warn("release unstarted notification failed")
 		}
 		return
 	}
@@ -145,49 +152,51 @@ func (w *Worker) process(intake, work context.Context, claim domain.Claim) {
 	if result.Outcome == domain.OutcomeTransient && attempt.Number < domain.MaxAttempts {
 		now, err := w.store.DatabaseTime(dbCtx)
 		if err != nil {
-			log.Warn("read retry clock", "error", err)
+			log.Warn("read retry clock failed")
 			return
 		}
 		rng := rand.New(rand.NewSource(rand.Int63()))
 		nextAt = now.Add(delivery.Delay(int(attempt.Number), now, result.RetryAfter, rng))
 	}
 	if err := w.store.FinishAttempt(dbCtx, claim, attempt, result, nextAt); err != nil {
-		log.Warn("persist attempt result", "attempt", attempt.Number, "error", err)
+		log.Warn("persist attempt result failed", "attempt", attempt.Number)
 		return
 	}
+	w.metrics.Observe(n.Channel, result.Outcome, duration)
 	log.Info("delivery attempt finished", "attempt", attempt.Number, "outcome", result.Outcome)
 }
 
-func (w *Worker) dispatch(intake, work context.Context, claim domain.Claim, log *slog.Logger) (domain.Attempt, domain.AttemptResult, error) {
+func (w *Worker) dispatch(intake, work context.Context, claim domain.Claim, log *slog.Logger) (domain.Attempt, domain.AttemptResult, time.Duration, error) {
 	admission, cancelAdmission := context.WithTimeout(intake, admissionLimit)
 	permit, deadline, err := w.limiter.AcquireAttempt(admission, claim.Notification.Channel)
 	cancelAdmission()
 	if err != nil {
-		return domain.Attempt{}, domain.AttemptResult{}, fmt.Errorf("acquire delivery permit: %w", err)
+		return domain.Attempt{}, domain.AttemptResult{}, 0, err
 	}
 	ctx, cancel := context.WithDeadline(work, deadline)
 	defer cancel()
 	defer func() {
 		if err := permit.FinishWrite(ctx, errWriteUnconfirmed); err != nil {
-			log.Warn("release delivery permit", "error", err)
+			log.Warn("release delivery permit failed")
 		}
 	}()
 	if err := intake.Err(); err != nil {
-		return domain.Attempt{}, domain.AttemptResult{}, err
+		return domain.Attempt{}, domain.AttemptResult{}, 0, err
 	}
 	attempt, err := w.store.BeginAttempt(ctx, claim)
 	if err != nil {
-		return domain.Attempt{}, domain.AttemptResult{}, err
+		return domain.Attempt{}, domain.AttemptResult{}, 0, err
 	}
 
 	// Drain a started attempt transaction, but start no new HTTP request on shutdown.
 	if intake.Err() != nil || ctx.Err() != nil {
-		return attempt, domain.AttemptResult{Outcome: domain.OutcomeTransient, ErrorCode: "request_not_sent"}, nil
+		return attempt, domain.AttemptResult{Outcome: domain.OutcomeTransient, ErrorCode: "request_not_sent"}, 0, nil
 	}
+	started := time.Now()
 	result := w.sender.Send(ctx, claim.Notification, func(err error) {
 		_ = permit.FinishWrite(ctx, err)
 	})
-	return attempt, result, nil
+	return attempt, result, time.Since(started), nil
 }
 
 func (w *Worker) sweep(ctx context.Context) {
@@ -198,7 +207,7 @@ func (w *Worker) sweep(ctx context.Context) {
 		_, err := w.store.SweepExpired(sweepCtx, sweepBatchSize)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			w.logger.Warn("recover expired claims", "error", err)
+			w.logger.Warn("recover expired claims failed")
 		}
 		select {
 		case <-ctx.Done():
