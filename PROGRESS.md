@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-[ ] Next is Milestone 3, task 3.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the create and batch endpoint tests.
+[ ] Next is Milestone 4, task 4.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the Compose smoke test and README.
 
 ## Milestone 0 — Bootstrap
 
@@ -24,10 +24,10 @@
 
 ## Milestone 3 — HTTP and operations
 
-- [ ] 3.1 Create and batch endpoints
-- [ ] 3.2 Status, cancellation and list
-- [ ] 3.3 Readiness, metrics and correlation
-- [ ] Milestone 3 gate
+- [x] 3.1 Create and batch endpoints
+- [x] 3.2 Status, cancellation and list
+- [x] 3.3 Readiness, metrics and correlation
+- [x] Milestone 3 gate
 
 ## Milestone 4 — Delivery gate and time-boxed bonuses
 

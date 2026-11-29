@@ -16,13 +16,13 @@ var (
 )
 
 const preClaimStatusesSQL = "('pending', 'queued', 'retrying', 'scheduled')"
+const eligibleForClaimSQL = "status IN " + preClaimStatusesSQL + " AND available_at <= statement_timestamp()"
 
 // Claim leases the highest-priority due, unlocked notification in a channel.
 func (p *Postgres) Claim(ctx context.Context, channel domain.Channel) (domain.Claim, error) {
 	const pick = `
 		SELECT id, status FROM notifications
-		WHERE channel = $1 AND status IN ` + preClaimStatusesSQL + `
-			AND available_at <= statement_timestamp()
+		WHERE channel = $1 AND ` + eligibleForClaimSQL + `
 		ORDER BY priority DESC, available_at, id
 		LIMIT 1 FOR UPDATE SKIP LOCKED`
 	const promote = "UPDATE notifications SET status = 'queued' WHERE id = $1"
@@ -103,4 +103,27 @@ func (p *Postgres) Cancel(ctx context.Context, id string) (domain.Notification, 
 		return domain.Notification{}, fmt.Errorf("cancel notification: %w", err)
 	}
 	return n, nil
+}
+
+// QueueDepth counts work currently eligible for claim in one database snapshot.
+func (p *Postgres) QueueDepth(ctx context.Context) (map[domain.Channel]int64, error) {
+	const query = `
+		SELECT channel, count(*) FROM notifications
+		WHERE ` + eligibleForClaimSQL + `
+		GROUP BY channel`
+	rows, err := p.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("query queue depth: %w", err)
+	}
+	depth := make(map[domain.Channel]int64)
+	var channel domain.Channel
+	var count int64
+	_, err = pgx.ForEachRow(rows, []any{&channel, &count}, func() error {
+		depth[channel] = count
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read queue depth: %w", err)
+	}
+	return depth, nil
 }
