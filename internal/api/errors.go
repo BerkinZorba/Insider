@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/BerkinZorba/Insider/internal/domain"
 	"github.com/BerkinZorba/Insider/internal/repository"
 )
 
@@ -41,7 +42,10 @@ func invalidBody(field string, err error) *requestProblem {
 }
 
 func createFailure(err error) *requestProblem {
+	var invalid *domain.ValidationError
 	switch {
+	case errors.As(err, &invalid):
+		return invalidRequest(invalid.Field, invalid.Message)
 	case errors.Is(err, repository.ErrIdempotencyConflict):
 		return &requestProblem{http.StatusConflict, "idempotency_conflict", "Idempotency key was used with different input", ""}
 	case errors.Is(err, repository.ErrInvalidBatchSize):

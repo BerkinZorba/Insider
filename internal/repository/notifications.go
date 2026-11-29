@@ -15,10 +15,9 @@ import (
 )
 
 var (
-	ErrNotFound              = errors.New("resource not found")
-	ErrInvalidBatchSize      = errors.New("batch size must be between 1 and 1000")
-	ErrInvalidLimit          = errors.New("list limit must be between 1 and 100")
-	ErrSchedulingUnsupported = errors.New("scheduled notifications are unsupported")
+	ErrNotFound         = errors.New("resource not found")
+	ErrInvalidBatchSize = errors.New("batch size must be between 1 and 1000")
+	ErrInvalidLimit     = errors.New("list limit must be between 1 and 100")
 )
 
 // AcceptedNotification is the original acceptance snapshot for a single notification.
@@ -72,14 +71,14 @@ type NotificationPage struct {
 }
 
 const insertNotificationSQL = `
-	INSERT INTO notifications (id, batch_id, batch_position, recipient, channel, content, priority, correlation_id)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`
+	INSERT INTO notifications (id, batch_id, batch_position, recipient, channel, content, priority, correlation_id,
+		status, scheduled_at, available_at)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+		(CASE WHEN $9::timestamptz IS NULL THEN 'pending' ELSE 'scheduled' END)::notification_status,
+		$9, COALESCE($9, now()))`
 
 // Create accepts one notification and optionally saves its idempotency snapshot.
 func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, correlationID string) (AcceptedNotification, error) {
-	if input.ScheduledAt != nil {
-		return AcceptedNotification{}, ErrSchedulingUnsupported
-	}
 	var hash [sha256.Size]byte
 	if key != "" {
 		var err error
@@ -90,9 +89,14 @@ func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, co
 	}
 
 	return createAtomically(ctx, p.pool, singleOperation, key, hash, func(tx pgx.Tx) (AcceptedNotification, string, error) {
+		var now time.Time
+		due, err := scheduleForInsert(ctx, tx, input.ScheduledAt, &now)
+		if err != nil {
+			return AcceptedNotification{}, "", err
+		}
 		accepted := AcceptedNotification{ID: newID()}
-		err := tx.QueryRow(ctx, insertNotificationSQL+" RETURNING status, created_at",
-			accepted.ID, nil, nil, input.Recipient, input.Channel, input.Content, input.Priority, correlationID,
+		err = tx.QueryRow(ctx, insertNotificationSQL+" RETURNING status, created_at",
+			accepted.ID, nil, nil, input.Recipient, input.Channel, input.Content, input.Priority, correlationID, due,
 		).Scan(&accepted.Status, &accepted.CreatedAt)
 		return accepted, accepted.ID, err
 	})
@@ -102,11 +106,6 @@ func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, co
 func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput, key, correlationID string) (AcceptedBatch, error) {
 	if len(inputs) < 1 || len(inputs) > 1000 {
 		return AcceptedBatch{}, ErrInvalidBatchSize
-	}
-	for _, input := range inputs {
-		if input.ScheduledAt != nil {
-			return AcceptedBatch{}, ErrSchedulingUnsupported
-		}
 	}
 	var hash [sha256.Size]byte
 	if key != "" {
@@ -127,17 +126,46 @@ func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput,
 		}
 
 		var inserts pgx.Batch
+		var now time.Time
 		for i, input := range inputs {
+			due, err := scheduleForInsert(ctx, tx, input.ScheduledAt, &now)
+			if err != nil {
+				return AcceptedBatch{}, "", batchFieldError(i, err)
+			}
 			id := newID()
 			accepted.NotificationIDs[i] = id
 			inserts.Queue(insertNotificationSQL, id, accepted.BatchID, i+1,
-				input.Recipient, input.Channel, input.Content, input.Priority, correlationID)
+				input.Recipient, input.Channel, input.Content, input.Priority, correlationID, due)
 		}
 		if err := tx.SendBatch(ctx, &inserts).Close(); err != nil {
 			return AcceptedBatch{}, "", fmt.Errorf("insert batch members: %w", err)
 		}
 		return accepted, accepted.BatchID, nil
 	})
+}
+
+func scheduleForInsert(ctx context.Context, tx pgx.Tx, at *time.Time, now *time.Time) (*time.Time, error) {
+	if at == nil {
+		return nil, nil
+	}
+	if now.IsZero() {
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(now); err != nil {
+			return nil, fmt.Errorf("read schedule clock: %w", err)
+		}
+	}
+	if err := domain.ValidateSchedule(*at, *now); err != nil {
+		return nil, err
+	}
+	due := domain.ScheduleForStorage(*at)
+	return &due, nil
+}
+
+func batchFieldError(index int, err error) error {
+	var invalid *domain.ValidationError
+	if errors.As(err, &invalid) {
+		return &domain.ValidationError{Field: fmt.Sprintf("notifications[%d].%s", index, invalid.Field), Message: invalid.Message}
+	}
+	return err
 }
 
 func newID() string {

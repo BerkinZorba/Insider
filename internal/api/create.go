@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
 	"github.com/BerkinZorba/Insider/internal/observability"
@@ -147,6 +148,7 @@ func (p createPayload) finish() *requestProblem {
 
 func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput, *requestProblem) {
 	var recipient, channel, content, priority string
+	var scheduledAt *time.Time
 	fields := map[string]*string{"recipient": &recipient, "channel": &channel, "content": &content, "priority": &priority}
 	fieldPath := func(name string) string {
 		if path == "" {
@@ -156,7 +158,7 @@ func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput,
 	}
 	problem := decodeObject(decoder, path, func(name string) *requestProblem {
 		field, ok := fields[name]
-		if !ok {
+		if !ok && name != "scheduled_at" {
 			return invalidRequest(path, "Unknown notification field")
 		}
 		token, err := decoder.Token()
@@ -167,6 +169,14 @@ func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput,
 		if !ok {
 			return invalidRequest(fieldPath(name), "Expected a JSON string")
 		}
+		if name == "scheduled_at" {
+			at, err := domain.ParseScheduledAt(value)
+			if err != nil {
+				return invalidRequest(fieldPath(name), "must be an RFC3339 timestamp")
+			}
+			scheduledAt = &at
+			return nil
+		}
 		*field = value
 		return nil
 	})
@@ -174,7 +184,8 @@ func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput,
 		return domain.CreateInput{}, problem
 	}
 
-	input := domain.CreateInput{Recipient: recipient, Channel: domain.Channel(channel), Content: content, Priority: domain.Priority(priority)}
+	input := domain.CreateInput{Recipient: recipient, Channel: domain.Channel(channel), Content: content,
+		Priority: domain.Priority(priority), ScheduledAt: scheduledAt}
 	if err := domain.ValidateCreate(input); err != nil {
 		var invalid *domain.ValidationError
 		if errors.As(err, &invalid) {

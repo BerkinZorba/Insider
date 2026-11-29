@@ -94,11 +94,6 @@ func checkCreateGetAndReplay(t *testing.T, repo *Postgres) {
 			t.Fatal(err)
 		}
 	}
-	scheduled := first.CreatedAt.Add(time.Hour)
-	input.ScheduledAt = &scheduled
-	if _, err := repo.Create(ctx, input, "", "unsupported"); !errors.Is(err, ErrSchedulingUnsupported) {
-		t.Fatalf("scheduled input error = %v, want ErrSchedulingUnsupported", err)
-	}
 	checkRowCounts(t, repo, 3, 0, 1)
 }
 

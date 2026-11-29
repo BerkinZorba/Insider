@@ -77,6 +77,18 @@ api "$API/metrics" | awk '/^notifications_queue_depth_up 1$/ { print; found=1 } 
 
 Both create endpoints accept `Idempotency-Key`. The same key and payload replay the original acceptance within that endpoint. Changing the payload under the same key returns `409`. See the [OpenAPI contract](api/openapi.yaml) for request validation, error codes, and pagination limits.
 
+## Schedule delivery
+
+Set `scheduled_at` to a future RFC3339 timestamp on a single notification or any batch item. The API accepts it as `scheduled`, includes the effective timestamp in status reads, and makes the notification eligible at or after that time. PostgreSQL stores microseconds, so finer fractions round up. Use the cancel endpoint while the item is awaiting a claim. A replay with the same idempotency key and equivalent instant returns the original acceptance even after the schedule has passed.
+
+```bash
+read -r -p 'Future RFC3339 timestamp: ' SCHEDULED_AT
+jq -n --arg at "$SCHEDULED_AT" \
+  '{recipient:"+12025550123",channel:"sms",content:"Scheduled message",priority:"normal",scheduled_at:$at}' |
+  curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- \
+    http://127.0.0.1:8080/notifications
+```
+
 ## Architecture
 
 The API stores notification state, queue entries, and idempotency results in one PostgreSQL transaction. The worker claims eligible jobs by priority and then availability, using row locks and expiring leases. It records fenced attempts and shares a PostgreSQL-backed rate limiter that allows up to 100 attempts per second per channel across workers and restarts.

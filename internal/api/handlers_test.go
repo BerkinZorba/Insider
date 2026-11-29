@@ -31,6 +31,61 @@ const (
 	validSMS   = `{"recipient":"+905551234567","channel":"sms","content":"hello","priority":"normal"}`
 )
 
+func TestScheduledCreates(t *testing.T) {
+	repo, _ := openNotificationTestDatabase(t)
+	handler := NewHandler(Dependencies{Repository: repo})
+	now, err := repo.DatabaseTime(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := now.Add(time.Hour).UTC().Truncate(time.Second)
+	scheduled := func(value string) string {
+		return strings.TrimSuffix(validSMS, "}") + `,"scheduled_at":` + value + `}`
+	}
+	post := func(path, body, key string) *httptest.ResponseRecorder {
+		r := createRequest(path, body)
+		r.Header.Set("Idempotency-Key", key)
+		return serve(handler, r)
+	}
+	for _, raw := range []string{`null`, `42`, `"tomorrow"`, `"2000-01-01T00:00:00Z"`, `"2030-01-01T00:00:00,1Z"`} {
+		assertAPIError(t, post(singlePath, scheduled(raw), "bad-schedule"), 400, "invalid_request", "scheduled_at")
+	}
+	first := post(singlePath, scheduled(fmt.Sprintf("%q", due.Format(time.RFC3339))), "schedule-single")
+	var accepted repository.AcceptedNotification
+	if err := json.Unmarshal(first.Body.Bytes(), &accepted); first.Code != http.StatusAccepted || err != nil || accepted.Status != domain.StatusScheduled {
+		t.Fatalf("scheduled create returned %d %s (%v)", first.Code, first.Body, err)
+	}
+	path := singlePath + "/" + accepted.ID
+	var current struct {
+		Status      domain.Status `json:"status"`
+		ScheduledAt *time.Time    `json:"scheduled_at"`
+	}
+	w := serve(handler, httptest.NewRequest(http.MethodGet, path, nil))
+	if err := json.Unmarshal(w.Body.Bytes(), &current); w.Code != http.StatusOK || err != nil || current.Status != domain.StatusScheduled || current.ScheduledAt == nil || !current.ScheduledAt.Equal(due) {
+		t.Fatalf("scheduled status returned %d %s (%v)", w.Code, w.Body, err)
+	}
+	if n, err := repo.Get(t.Context(), accepted.ID); err != nil || !n.AvailableAt.Equal(due) {
+		t.Fatalf("notification availability = %v, %v, want %v", n.AvailableAt, err, due)
+	}
+	offset := due.In(time.FixedZone("+03", 3*60*60)).Format(time.RFC3339)
+	if replay := post(singlePath, scheduled(fmt.Sprintf("%q", offset)), "schedule-single"); replay.Code != http.StatusAccepted || replay.Body.String() != first.Body.String() {
+		t.Fatalf("replay with equivalent instant returned %d %s", replay.Code, replay.Body)
+	}
+	assertAPIError(t, post(singlePath, scheduled(fmt.Sprintf("%q", due.Add(time.Second).Format(time.RFC3339))), "schedule-single"), 409, "idempotency_conflict", "")
+
+	batch := func(second string) string { return `{"notifications":[` + validSMS + `,` + second + `]}` }
+	assertAPIError(t, post(batchPath, batch(scheduled(`"2000-01-01T00:00:00Z"`)), "schedule-batch"), 400, "invalid_request", "notifications[1].scheduled_at")
+	w = post(batchPath, batch(scheduled(fmt.Sprintf("%q", due.Format(time.RFC3339)))), "schedule-batch")
+	var batchAccepted repository.AcceptedBatch
+	if err := json.Unmarshal(w.Body.Bytes(), &batchAccepted); w.Code != http.StatusAccepted || err != nil || len(batchAccepted.NotificationIDs) != 2 {
+		t.Fatalf("mixed batch returned %d %s (%v)", w.Code, w.Body, err)
+	}
+	status := readOK[repository.BatchStatus](t, serve(handler, httptest.NewRequest(http.MethodGet, batchPath+"/"+batchAccepted.BatchID, nil)))
+	if status.Counts[domain.StatusPending] != 1 || status.Counts[domain.StatusScheduled] != 1 {
+		t.Fatalf("mixed batch counts = %+v", status.Counts)
+	}
+}
+
 func TestCreateRejectsInvalidRequests(t *testing.T) {
 	handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t}})
 	for _, tc := range []struct {

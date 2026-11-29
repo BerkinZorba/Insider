@@ -27,6 +27,64 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func TestScheduledWorker(t *testing.T) {
+	repo, db := openQueueTest(t, testsupport.StartPostgres(t))
+	type dispatch struct {
+		id string
+		at time.Time
+	}
+	sends := make(chan dispatch, 2)
+	sender := sendFunc(func(ctx context.Context, n domain.Notification, handoff func(error)) delivery.Result {
+		at, err := repo.DatabaseTime(ctx)
+		if err != nil {
+			t.Errorf("read dispatch time: %v", err)
+		}
+		sends <- dispatch{id: n.ID, at: at}
+		handoff(nil)
+		return delivery.Result{Outcome: delivery.OutcomeAccepted, ProviderMessageID: "scheduled-receipt", HTTPStatus: http.StatusAccepted}
+	})
+	startTestWorker(t, repo, db.Config().ConnString(), sender)
+	now, err := repo.DatabaseTime(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Retain sub-microsecond precision to detect an availability timestamp rounded down.
+	due := now.Add(time.Second + time.Nanosecond)
+	input := domain.CreateInput{Recipient: "+12025550123", Channel: domain.ChannelSMS, Content: "scheduled", Priority: domain.PriorityNormal, ScheduledAt: &due}
+	accepted, err := repo.Create(t.Context(), input, "scheduled-key", "scheduled-test")
+	if err != nil || accepted.Status != domain.StatusScheduled {
+		t.Fatalf("create scheduled work = %+v, %v", accepted, err)
+	}
+	if n := getNotification(t, repo, accepted.ID); n.ScheduledAt == nil || !n.AvailableAt.Equal(*n.ScheduledAt) || n.AvailableAt.Before(due) {
+		t.Fatalf("persisted schedule was earlier than requested %v: %+v", due, n)
+	}
+	later := due.Add(time.Hour)
+	input.ScheduledAt = &later
+	candidate, err := repo.Create(t.Context(), input, "", "cancel-scheduled")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelled, err := repo.Cancel(t.Context(), candidate.ID); err != nil || cancelled.Status != domain.StatusCancelled || cancelled.AttemptCount != 0 {
+		t.Fatalf("cancel waiting work = %+v, %v", cancelled, err)
+	}
+	waitForNotification(t, repo, accepted.ID, domain.StatusDelivered, 1)
+	select {
+	case send := <-sends:
+		if send.id != accepted.ID || send.at.Before(due) {
+			t.Fatalf("dispatch = %+v, want %s at or after %v", send, accepted.ID, due)
+		}
+	default:
+		t.Fatal("delivery had no dispatch")
+	}
+	if n := getNotification(t, repo, candidate.ID); n.Status != domain.StatusCancelled || n.AttemptCount != 0 {
+		t.Fatalf("cancelled notification changed: %+v", n)
+	}
+	input.ScheduledAt = &due
+	if replay, err := repo.Create(t.Context(), input, "scheduled-key", "replayed-after-due"); err != nil || replay != accepted {
+		t.Fatalf("replay after due = %+v, %v, want %+v", replay, err, accepted)
+	}
+}
+
 func TestClaim(t *testing.T) {
 	server := testsupport.StartPostgres(t)
 	t.Run("due priority FIFO and UUID", func(t *testing.T) {

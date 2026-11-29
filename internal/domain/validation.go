@@ -5,11 +5,13 @@ import (
 	"net/mail"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 var smsRecipient = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
+var scheduledAtFormat = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)$`)
 
 // ValidationError identifies a rejected create field without exposing its value.
 type ValidationError struct {
@@ -19,6 +21,33 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string {
 	return e.Field + ": " + e.Message
+}
+
+// ParseScheduledAt decodes the wire timestamp. Eligibility is checked when a
+// new notification is accepted, so a replay can retain its original schedule.
+func ParseScheduledAt(value string) (time.Time, error) {
+	at, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil || !scheduledAtFormat.MatchString(value) || ScheduleForStorage(at).Year() > 9999 {
+		return time.Time{}, &ValidationError{"scheduled_at", "must be an RFC3339 timestamp"}
+	}
+	return at.UTC(), nil
+}
+
+// ValidateSchedule checks a new schedule against the acceptance clock.
+func ValidateSchedule(at, now time.Time) error {
+	if !at.After(now) {
+		return &ValidationError{"scheduled_at", "must be in the future"}
+	}
+	if ScheduleForStorage(at).Year() > 9999 {
+		return &ValidationError{"scheduled_at", "must be an RFC3339 timestamp"}
+	}
+	return nil
+}
+
+// ScheduleForStorage rounds up to PostgreSQL's timestamp precision to keep
+// the persisted availability threshold at or after the requested instant.
+func ScheduleForStorage(at time.Time) time.Time {
+	return at.UTC().Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
 }
 
 // ValidateCreate checks the input as supplied, preserving its text for delivery.

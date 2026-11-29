@@ -32,7 +32,7 @@ Milestone 4.1 is complete. The final delivery gate remains open. See [the implem
 ## Milestone 4 — Delivery gate and time-boxed bonuses
 
 - [x] 4.1 Required Compose smoke and README
-- [ ] 4.2 Optional scheduling
+- [x] 4.2 Optional scheduling
 - [ ] 4.3 Optional templates
 - [ ] 4.4 Optional CI
 - [ ] 4.5 Optional DLQ inspection/replay

@@ -27,6 +27,7 @@ type notificationResponse struct {
 	Priority          domain.Priority `json:"priority"`
 	Status            domain.Status   `json:"status"`
 	AttemptCount      int16           `json:"attempt_count"`
+	ScheduledAt       *time.Time      `json:"scheduled_at,omitempty"`
 	ProviderMessageID *string         `json:"provider_message_id,omitempty"`
 	FailureReason     *string         `json:"failure_reason,omitempty"`
 	CreatedAt         time.Time       `json:"created_at"`
@@ -41,7 +42,7 @@ type notificationPageResponse struct {
 func publicNotification(n domain.Notification) notificationResponse {
 	return notificationResponse{
 		ID: n.ID, BatchID: n.BatchID, Recipient: n.Recipient, Channel: n.Channel, Content: n.Content,
-		Priority: n.Priority, Status: n.Status, AttemptCount: n.AttemptCount, ProviderMessageID: n.ProviderMessageID,
+		Priority: n.Priority, Status: n.Status, AttemptCount: n.AttemptCount, ScheduledAt: n.ScheduledAt, ProviderMessageID: n.ProviderMessageID,
 		FailureReason: n.FailureReason, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }

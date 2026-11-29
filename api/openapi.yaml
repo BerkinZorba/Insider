@@ -281,7 +281,7 @@ components:
       enum: [high, normal, low]
     Status:
       type: string
-      description: Delivered means accepted by the external provider. Scheduled is used if the optional scheduling feature ships.
+      description: Delivered means accepted by the external provider. Scheduled work becomes eligible at its scheduled time.
       enum: [pending, scheduled, queued, processing, delivered, retrying, failed, cancelled]
     CreateNotification:
       type: object
@@ -296,6 +296,10 @@ components:
         channel: {$ref: '#/components/schemas/Channel'}
         content: {type: string, minLength: 1, maxLength: 10000}
         priority: {$ref: '#/components/schemas/Priority'}
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Optional RFC3339 timestamp in the future at first acceptance. Fractional precision beyond microseconds is rounded up for delivery eligibility.
       oneOf:
         - properties:
             channel: {enum: [sms]}
@@ -324,7 +328,7 @@ components:
       required: [id, status, created_at]
       properties:
         id: {type: string, format: uuid}
-        status: {type: string, enum: [pending]}
+        status: {type: string, enum: [pending, scheduled]}
         created_at: {type: string, format: date-time}
     AcceptedBatch:
       type: object
@@ -350,6 +354,10 @@ components:
         priority: {$ref: '#/components/schemas/Priority'}
         status: {$ref: '#/components/schemas/Status'}
         attempt_count: {type: integer, minimum: 0, maximum: 5}
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Effective scheduled time, present when a schedule was supplied.
         provider_message_id: {type: string, minLength: 1}
         failure_reason:
           type: string
