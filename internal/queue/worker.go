@@ -3,9 +3,15 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"math/rand"
+	"sync"
 	"time"
 
+	"github.com/BerkinZorba/Insider/internal/delivery"
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/ratelimit"
 	"github.com/BerkinZorba/Insider/internal/repository"
 )
 
@@ -30,6 +36,174 @@ func WaitForClaim(ctx context.Context, store ClaimStore, channel domain.Channel)
 		case <-ctx.Done():
 			return domain.Claim{}, ctx.Err()
 		case <-time.After(claimPollInterval):
+		}
+	}
+}
+
+const (
+	workersPerChannel = 32
+	sweepBatchSize    = 100
+	sweepInterval     = 500 * time.Millisecond
+	dbOperationLimit  = time.Second
+	admissionLimit    = 10 * time.Second
+	shutdownLimit     = 10 * time.Second
+)
+
+// ErrShutdownTimeout means the process has exhausted its in-flight grace period.
+var ErrShutdownTimeout = errors.New("worker shutdown grace period expired")
+var errWriteUnconfirmed = errors.New("request write was not confirmed")
+
+// Sender performs one delivery attempt and reports write completion.
+type Sender interface {
+	Send(context.Context, domain.Notification, func(error)) domain.AttemptResult
+}
+
+// Worker runs a bounded delivery lane for each notification channel.
+type Worker struct {
+	store   *repository.Postgres
+	limiter *ratelimit.Postgres
+	sender  Sender
+	logger  *slog.Logger
+}
+
+func NewWorker(store *repository.Postgres, limiter *ratelimit.Postgres, sender Sender, logger *slog.Logger) *Worker {
+	return &Worker{store: store, limiter: limiter, sender: sender, logger: logger}
+}
+
+// Run stops intake on cancellation and gives already started work time to finish.
+func (w *Worker) Run(ctx context.Context) error {
+	work, cancelWork := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelWork()
+	var tasks sync.WaitGroup
+	for _, ch := range []domain.Channel{domain.ChannelSMS, domain.ChannelEmail, domain.ChannelPush} {
+		tasks.Go(func() { w.runChannel(ctx, work, ch) })
+	}
+	tasks.Go(func() { w.sweep(ctx) })
+
+	drained := make(chan struct{})
+	go func() {
+		tasks.Wait()
+		close(drained)
+	}()
+	<-ctx.Done()
+	select {
+	case <-drained:
+		return nil
+	case <-time.After(shutdownLimit):
+		return ErrShutdownTimeout
+	}
+}
+
+func (w *Worker) runChannel(intake, work context.Context, channel domain.Channel) {
+	var sends sync.WaitGroup
+	defer sends.Wait()
+	slots := make(chan struct{}, workersPerChannel)
+	for {
+		select {
+		case <-intake.Done():
+			return
+		case slots <- struct{}{}:
+		}
+		claim, err := WaitForClaim(intake, w.store, channel)
+		if err != nil {
+			<-slots
+			if intake.Err() != nil {
+				return
+			}
+			w.logger.Warn("claim notification", "channel", channel, "error", err)
+			select {
+			case <-intake.Done():
+				return
+			case <-time.After(claimPollInterval):
+			}
+			continue
+		}
+		sends.Go(func() {
+			defer func() { <-slots }()
+			w.process(intake, work, claim)
+		})
+	}
+}
+
+func (w *Worker) process(intake, work context.Context, claim domain.Claim) {
+	log := w.logger.With("notification_id", claim.Notification.ID,
+		"correlation_id", claim.Notification.CorrelationID, "channel", claim.Notification.Channel)
+	attempt, result, err := w.dispatch(intake, work, claim, log)
+	dbCtx, cancelDB := context.WithTimeout(work, dbOperationLimit)
+	defer cancelDB()
+	if err != nil {
+		if intake.Err() == nil && !errors.Is(err, repository.ErrStaleClaim) {
+			log.Warn("dispatch deferred", "error", err)
+		}
+		if err := w.store.ReleaseClaim(dbCtx, claim); err != nil && !errors.Is(err, repository.ErrStaleClaim) {
+			log.Warn("release unstarted notification", "error", err)
+		}
+		return
+	}
+
+	var nextAt time.Time
+	if result.Outcome == domain.OutcomeTransient && attempt.Number < domain.MaxAttempts {
+		now, err := w.store.DatabaseTime(dbCtx)
+		if err != nil {
+			log.Warn("read retry clock", "error", err)
+			return
+		}
+		rng := rand.New(rand.NewSource(rand.Int63()))
+		nextAt = now.Add(delivery.Delay(int(attempt.Number), now, result.RetryAfter, rng))
+	}
+	if err := w.store.FinishAttempt(dbCtx, claim, attempt, result, nextAt); err != nil {
+		log.Warn("persist attempt result", "attempt", attempt.Number, "error", err)
+		return
+	}
+	log.Info("delivery attempt finished", "attempt", attempt.Number, "outcome", result.Outcome)
+}
+
+func (w *Worker) dispatch(intake, work context.Context, claim domain.Claim, log *slog.Logger) (domain.Attempt, domain.AttemptResult, error) {
+	admission, cancelAdmission := context.WithTimeout(intake, admissionLimit)
+	permit, deadline, err := w.limiter.AcquireAttempt(admission, claim.Notification.Channel)
+	cancelAdmission()
+	if err != nil {
+		return domain.Attempt{}, domain.AttemptResult{}, fmt.Errorf("acquire delivery permit: %w", err)
+	}
+	ctx, cancel := context.WithDeadline(work, deadline)
+	defer cancel()
+	defer func() {
+		if err := permit.FinishWrite(ctx, errWriteUnconfirmed); err != nil {
+			log.Warn("release delivery permit", "error", err)
+		}
+	}()
+	if err := intake.Err(); err != nil {
+		return domain.Attempt{}, domain.AttemptResult{}, err
+	}
+	attempt, err := w.store.BeginAttempt(ctx, claim)
+	if err != nil {
+		return domain.Attempt{}, domain.AttemptResult{}, err
+	}
+
+	// Drain a started attempt transaction, but start no new HTTP request on shutdown.
+	if intake.Err() != nil || ctx.Err() != nil {
+		return attempt, domain.AttemptResult{Outcome: domain.OutcomeTransient, ErrorCode: "request_not_sent"}, nil
+	}
+	result := w.sender.Send(ctx, claim.Notification, func(err error) {
+		_ = permit.FinishWrite(ctx, err)
+	})
+	return attempt, result, nil
+}
+
+func (w *Worker) sweep(ctx context.Context) {
+	ticks := time.NewTicker(sweepInterval)
+	defer ticks.Stop()
+	for ctx.Err() == nil {
+		sweepCtx, cancel := context.WithTimeout(ctx, dbOperationLimit)
+		_, err := w.store.SweepExpired(sweepCtx, sweepBatchSize)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			w.logger.Warn("recover expired claims", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks.C:
 		}
 	}
 }

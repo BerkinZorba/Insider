@@ -20,29 +20,21 @@ import (
 )
 
 // AttemptTimeout is the maximum time for an attempt, including rate admission.
-const AttemptTimeout = 3 * time.Second
+const AttemptTimeout = domain.AttemptTimeout
 
 const maxAcceptanceBytes = 64 << 10
 const maxResponseHeaderBytes = 1 << 20
 
-// Outcome describes the provider result or the certainty of a transport failure.
-type Outcome string
+type Outcome = domain.AttemptOutcome
 
 const (
-	OutcomeAccepted  Outcome = "accepted"
-	OutcomeTransient Outcome = "transient"
-	OutcomePermanent Outcome = "permanent"
-	OutcomeUnknown   Outcome = "unknown"
+	OutcomeAccepted  = domain.OutcomeAccepted
+	OutcomeTransient = domain.OutcomeTransient
+	OutcomePermanent = domain.OutcomePermanent
+	OutcomeUnknown   = domain.OutcomeUnknown
 )
 
-// Result carries the delivery outcome and any provider metadata needed for retry.
-type Result struct {
-	Outcome           Outcome
-	ProviderMessageID string
-	HTTPStatus        int
-	ErrorCode         string
-	RetryAfter        string
-}
+type Result = domain.AttemptResult
 
 // Webhook sends notifications to a configured provider endpoint.
 type Webhook struct {

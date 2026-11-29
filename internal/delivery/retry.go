@@ -6,10 +6,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BerkinZorba/Insider/internal/domain"
 )
 
 // MaxAttempts includes the initial delivery attempt.
-const MaxAttempts = 5
+const MaxAttempts = domain.MaxAttempts
 
 const (
 	maxBackoff    = 30 * time.Second

@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-[ ] Next is Milestone 2, task 2.3. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the fenced attempt lifecycle, DLQ, and shutdown tests.
+[ ] Next is Milestone 3, task 3.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the create and batch endpoint tests.
 
 ## Milestone 0 — Bootstrap
 
@@ -19,8 +19,8 @@
 
 - [x] 2.1 Priority claim and cancellation
 - [x] 2.2 Rate limiter and webhook
-- [ ] 2.3 Fenced attempt lifecycle, DLQ and shutdown
-- [ ] Milestone 2 gate
+- [x] 2.3 Fenced attempt lifecycle, DLQ and shutdown
+- [x] Milestone 2 gate
 
 ## Milestone 3 — HTTP and operations
 

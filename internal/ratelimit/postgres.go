@@ -7,14 +7,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BerkinZorba/Insider/internal/delivery"
 	"github.com/BerkinZorba/Insider/internal/domain"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
 	advisoryNamespace int32 = 4101
-	reservationWindow       = delivery.AttemptTimeout + refillInterval
+	reservationWindow       = domain.AttemptTimeout + refillInterval
 	cleanupTimeout          = time.Second
 )
 
@@ -58,38 +57,58 @@ func (p *Postgres) Acquire(ctx context.Context, channel domain.Channel) (*Permit
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > delivery.AttemptTimeout {
+	deadline, ok := ctx.Deadline()
+	if !ok || time.Until(deadline) > domain.AttemptTimeout {
 		return nil, ErrAttemptDeadline
 	}
+	permit, _, err := p.acquire(ctx, channel, func() time.Time { return deadline })
+	return permit, err
+}
+
+// AcquireAttempt waits under the admission context and returns the HTTP
+// deadline started just before the successful reservation. Use that deadline
+// for the attempt so the durable blackout covers any eventual write.
+func (p *Postgres) AcquireAttempt(ctx context.Context, channel domain.Channel) (*Permit, time.Time, error) {
+	return p.acquire(ctx, channel, func() time.Time { return time.Now().Add(domain.AttemptTimeout) })
+}
+
+func (p *Postgres) acquire(ctx context.Context, channel domain.Channel, startDeadline func() time.Time) (*Permit, time.Time, error) {
 	slot, ok := p.lanes[channel]
 	if !ok {
-		return nil, fmt.Errorf("unsupported rate limit channel %q", channel)
+		return nil, time.Time{}, fmt.Errorf("unsupported rate limit channel %q", channel)
 	}
 
 	// Let only one local waiter per channel use a database session.
 	select {
 	case slot.active <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, time.Time{}, ctx.Err()
 	}
 
 	conn, err := p.pool.Acquire(ctx)
 	if err != nil {
 		<-slot.active
-		return nil, fmt.Errorf("open rate limit session: %w", err)
+		return nil, time.Time{}, fmt.Errorf("open rate limit session: %w", err)
 	}
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", advisoryNamespace, slot.key); err != nil {
 		// The server might have acquired the lock just before cancellation.
 		closeErr := discardSession(conn)
 		<-slot.active
-		return nil, fmt.Errorf("lock rate limit channel: %w", errors.Join(err, closeErr))
+		return nil, time.Time{}, fmt.Errorf("lock rate limit channel: %w", errors.Join(err, closeErr))
 	}
 
 	permit := &Permit{conn: conn, lane: slot, channel: channel}
-	if err := waitForToken(ctx, permit.reserve); err != nil {
-		return nil, fmt.Errorf("reserve rate permit: %w", errors.Join(err, permit.unlock()))
+	var deadline time.Time
+	err = waitForToken(ctx, func(ctx context.Context) (time.Duration, error) {
+		deadline = startDeadline()
+		probe, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		return permit.reserve(probe)
+	})
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("reserve rate permit: %w", errors.Join(err, permit.unlock()))
 	}
-	return permit, nil
+	return permit, deadline, nil
 }
 
 func (p *Permit) reserve(ctx context.Context) (time.Duration, error) {
