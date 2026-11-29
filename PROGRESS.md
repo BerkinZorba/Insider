@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-[ ] Next is Milestone 3, task 3.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the create and batch endpoint tests.
+[ ] Next is Milestone 3, task 3.2. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the status, cancellation, and list endpoint tests.
 
 ## Milestone 0 — Bootstrap
 
@@ -24,7 +24,7 @@
 
 ## Milestone 3 — HTTP and operations
 
-- [ ] 3.1 Create and batch endpoints
+- [x] 3.1 Create and batch endpoints
 - [ ] 3.2 Status, cancellation and list
 - [ ] 3.3 Readiness, metrics and correlation
 - [ ] Milestone 3 gate
