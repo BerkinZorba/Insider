@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ const (
 )
 
 func TestCreateRejectsInvalidRequests(t *testing.T) {
-	handler := NewHandler(Dependencies{Repository: createStoreStub{t: t}})
+	handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t}})
 	for _, tc := range []struct {
 		name, path, body, mediaType, field string
 		status                             int
@@ -70,7 +71,7 @@ func TestCreateRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestCreateValidatesHeaders(t *testing.T) {
-	handler := NewHandler(Dependencies{Repository: createStoreStub{t: t}})
+	handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t}})
 	for _, name := range []string{"Idempotency-Key", "X-Correlation-ID"} {
 		for _, values := range [][]string{{""}, {"bad value"}, {"é"}, {strings.Repeat("a", 129)}, {"one", "two"}} {
 			t.Run(fmt.Sprintf("%s=%q", name, values), func(t *testing.T) {
@@ -88,7 +89,7 @@ func TestCreateValidatesHeaders(t *testing.T) {
 
 func TestCreateEnforcesBodyByteLimit(t *testing.T) {
 	const limit = 128 << 20
-	handler := NewHandler(Dependencies{Repository: createStoreStub{t: t, allow: true}})
+	handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t, allow: true}})
 	for _, extra := range []int64{0, 1} {
 		t.Run(fmt.Sprint(extra), func(t *testing.T) {
 			// The four-byte character distinguishes the transport byte limit from
@@ -126,7 +127,7 @@ func TestCreateStorageErrors(t *testing.T) {
 			if path == batchPath {
 				body = batchPayload(1)
 			}
-			handler := NewHandler(Dependencies{Repository: createStoreStub{t: t, allow: true, err: errors.New("private SQL detail")}})
+			handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t, allow: true, err: errors.New("private SQL detail")}})
 			w := serve(handler, createRequest(path, body))
 			assertAPIError(t, w, 503, "unavailable", "")
 			if strings.Contains(w.Body.String(), "private SQL detail") {
@@ -137,13 +138,7 @@ func TestCreateStorageErrors(t *testing.T) {
 }
 
 func TestCreatePostgres(t *testing.T) {
-	dsn := testsupport.StartPostgres(t).NewDatabase(t)
-	migrateCreateDatabase(t, dsn)
-	repo, err := repository.Open(t.Context(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(repo.Close)
+	repo, dsn := openNotificationTestDatabase(t)
 	handler := NewHandler(Dependencies{Repository: repo})
 
 	t.Run("invalid member is atomic", func(t *testing.T) {
@@ -251,7 +246,7 @@ func TestCreatePostgres(t *testing.T) {
 	})
 }
 
-func migrateCreateDatabase(t *testing.T, dsn string) {
+func migrateNotificationTestDatabase(t *testing.T, dsn string) {
 	t.Helper()
 	dir, err := filepath.Abs("../../migrations")
 	if err != nil {
@@ -317,13 +312,15 @@ func assertReplay(t *testing.T, first, replay *httptest.ResponseRecorder) {
 	}
 }
 
-type createStoreStub struct {
-	t     *testing.T
-	allow bool
-	err   error
+type notificationStoreStub struct {
+	t            *testing.T
+	allow        bool
+	err          error
+	notification domain.Notification
+	batch        repository.BatchStatus
 }
 
-func (s createStoreStub) Create(context.Context, domain.CreateInput, string, string) (repository.AcceptedNotification, error) {
+func (s notificationStoreStub) Create(context.Context, domain.CreateInput, string, string) (repository.AcceptedNotification, error) {
 	s.t.Helper()
 	if !s.allow {
 		s.t.Error("invalid request reached the repository")
@@ -333,7 +330,7 @@ func (s createStoreStub) Create(context.Context, domain.CreateInput, string, str
 	}, s.err
 }
 
-func (s createStoreStub) CreateBatch(context.Context, []domain.CreateInput, string, string) (repository.AcceptedBatch, error) {
+func (s notificationStoreStub) CreateBatch(context.Context, []domain.CreateInput, string, string) (repository.AcceptedBatch, error) {
 	s.t.Helper()
 	if !s.allow {
 		s.t.Error("invalid batch reached the repository")
@@ -343,4 +340,350 @@ func (s createStoreStub) CreateBatch(context.Context, []domain.CreateInput, stri
 		NotificationIDs: []string{"47ca4493-e3f9-4df3-bd71-d07e600c58c5"},
 		CreatedAt:       time.Unix(0, 0).UTC(),
 	}, s.err
+}
+
+const unknownNotificationID = "00000000-0000-4000-8000-000000000001"
+
+func TestStatusAndCancelPostgres(t *testing.T) {
+	repo, _ := openNotificationTestDatabase(t)
+	handler := NewHandler(Dependencies{Repository: repo})
+	batch, err := repo.CreateBatch(t.Context(), []domain.CreateInput{testSMS("first"), testSMS("second")}, "", "stored-trace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := batch.NotificationIDs[0]
+	path := singlePath + "/" + id
+	r := httptest.NewRequest(http.MethodGet, singlePath+"/"+strings.ToUpper(id), nil)
+	r.Header.Set("X-Correlation-ID", "status-trace")
+	w := serve(handler, r)
+	record := readOK[struct {
+		ID           string          `json:"id"`
+		BatchID      string          `json:"batch_id"`
+		Recipient    string          `json:"recipient"`
+		Channel      domain.Channel  `json:"channel"`
+		Content      string          `json:"content"`
+		Priority     domain.Priority `json:"priority"`
+		Status       domain.Status   `json:"status"`
+		AttemptCount *int            `json:"attempt_count"`
+		CreatedAt    time.Time       `json:"created_at"`
+		UpdatedAt    time.Time       `json:"updated_at"`
+	}](t, w)
+	if record.ID != id || record.BatchID != batch.BatchID || record.Recipient != "+905551234567" ||
+		record.Channel != domain.ChannelSMS || record.Content != "first" || record.Priority != domain.PriorityNormal ||
+		record.Status != domain.StatusPending || record.AttemptCount == nil || *record.AttemptCount != 0 ||
+		!record.CreatedAt.Equal(batch.CreatedAt) || !record.UpdatedAt.Equal(record.CreatedAt) ||
+		w.Header().Get("X-Correlation-ID") != "status-trace" {
+		t.Fatalf("unexpected notification status: %s", w.Body)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &fields); err != nil || len(fields) != 10 {
+		t.Fatalf("unexpected public fields: %s", w.Body)
+	}
+
+	batchStatusPath := batchPath + "/" + batch.BatchID
+	initial := readOK[repository.BatchStatus](t, serve(handler, httptest.NewRequest(http.MethodGet, batchStatusPath, nil)))
+	if initial.BatchID != batch.BatchID || initial.Status != repository.BatchInProgress || initial.Total != 2 ||
+		len(initial.Counts) != 8 || initial.Counts[domain.StatusPending] != 2 || !initial.CreatedAt.Equal(batch.CreatedAt) {
+		t.Fatalf("initial batch status: %+v", initial)
+	}
+
+	cancel := func(id string) *httptest.ResponseRecorder {
+		return serve(handler, httptest.NewRequest(http.MethodPost, singlePath+"/"+id+"/cancel", nil))
+	}
+	firstCancel := cancel(id)
+	cancelled := readOK[struct {
+		ID     string        `json:"id"`
+		Status domain.Status `json:"status"`
+	}](t, firstCancel)
+	if cancelled.ID != id || cancelled.Status != domain.StatusCancelled {
+		t.Fatalf("unexpected cancellation: %s", firstCancel.Body)
+	}
+	repeat := cancel(id)
+	if repeat.Code != http.StatusOK || !bytes.Equal(firstCancel.Body.Bytes(), repeat.Body.Bytes()) {
+		t.Fatalf("repeated cancellation changed the representation: %d %s", repeat.Code, repeat.Body)
+	}
+	readOK[json.RawMessage](t, cancel(batch.NotificationIDs[1]))
+	finished := readOK[repository.BatchStatus](t, serve(handler, httptest.NewRequest(http.MethodGet, batchStatusPath, nil)))
+	if finished.Status != repository.BatchCompleted || finished.Total != 2 ||
+		finished.Counts[domain.StatusPending] != 0 || finished.Counts[domain.StatusCancelled] != 2 {
+		t.Fatalf("completed batch status: %+v", finished)
+	}
+
+	accepted, err := repo.Create(t.Context(), testSMS("claim first"), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := repo.Claim(t.Context(), domain.ChannelSMS)
+	if err != nil || claim.Notification.ID != accepted.ID {
+		t.Fatalf("claim = %+v, %v", claim, err)
+	}
+	assertAPIError(t, cancel(accepted.ID), http.StatusConflict, "illegal_state", "")
+	current := readOK[map[string]json.RawMessage](t, serve(handler, httptest.NewRequest(http.MethodGet, singlePath+"/"+accepted.ID, nil)))
+	if string(current["status"]) != `"processing"` || len(current) != 9 {
+		t.Fatalf("unexpected public representation of a claimed notification: %v", current)
+	}
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, singlePath + "/" + unknownNotificationID},
+		{http.MethodGet, batchPath + "/" + unknownNotificationID},
+		{http.MethodPost, singlePath + "/" + unknownNotificationID + "/cancel"},
+	} {
+		assertAPIError(t, serve(handler, httptest.NewRequest(tc.method, tc.path, nil)), http.StatusNotFound, "not_found", "")
+	}
+
+	got := readOK[struct {
+		Status domain.Status `json:"status"`
+	}](t, serve(handler, httptest.NewRequest(http.MethodGet, path, nil)))
+	if got.Status != domain.StatusCancelled {
+		t.Fatalf("status after cancellation = %s", got.Status)
+	}
+}
+
+func TestCancelRacePostgres(t *testing.T) {
+	repo, _ := openNotificationTestDatabase(t)
+	handler := NewHandler(Dependencies{Repository: repo})
+	for i := range 4 {
+		accepted, err := repo.Create(t.Context(), testSMS("race"), "", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		type claimResult struct {
+			claim domain.Claim
+			err   error
+		}
+		claims := make(chan claimResult, 1)
+		responses := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			<-start
+			claim, err := repo.Claim(t.Context(), domain.ChannelSMS)
+			claims <- claimResult{claim, err}
+		}()
+		go func() {
+			<-start
+			responses <- serve(handler, httptest.NewRequest(http.MethodPost, singlePath+"/"+accepted.ID+"/cancel", nil))
+		}()
+		close(start)
+
+		result, response := <-claims, <-responses
+		switch {
+		case result.err == nil && result.claim.Notification.ID == accepted.ID:
+			assertAPIError(t, response, http.StatusConflict, "illegal_state", "")
+		case errors.Is(result.err, repository.ErrNoClaim):
+			cancelled := readOK[struct {
+				ID     string        `json:"id"`
+				Status domain.Status `json:"status"`
+			}](t, response)
+			if cancelled.ID != accepted.ID || cancelled.Status != domain.StatusCancelled {
+				t.Fatalf("race %d cancellation: %s", i, response.Body)
+			}
+		default:
+			t.Fatalf("race %d claim = %+v, %v", i, result.claim, result.err)
+		}
+	}
+}
+
+func TestStatusInvalidAndUnavailable(t *testing.T) {
+	handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t, err: errors.New("private database detail")}})
+	for _, tc := range []struct{ method, base, suffix, field string }{
+		{http.MethodGet, singlePath, "", "id"},
+		{http.MethodGet, batchPath, "", "batch_id"},
+		{http.MethodPost, singlePath, "/cancel", "id"},
+	} {
+		t.Run(tc.method+tc.base+tc.suffix, func(t *testing.T) {
+			for _, badID := range []string{"invalid", strings.ReplaceAll(unknownNotificationID, "-", ""), "extra%2Fsegment"} {
+				w := serve(handler, httptest.NewRequest(tc.method, tc.base+"/"+badID+tc.suffix, nil))
+				assertAPIError(t, w, http.StatusBadRequest, "invalid_request", tc.field)
+			}
+			path := tc.base + "/" + unknownNotificationID + tc.suffix
+			r := httptest.NewRequest(tc.method, path, nil)
+			r.Header.Set("X-Correlation-ID", "invalid trace")
+			assertAPIError(t, serve(handler, r), http.StatusBadRequest, "invalid_request", "X-Correlation-ID")
+			assertUnavailable(t, serve(handler, httptest.NewRequest(tc.method, path, nil)))
+		})
+	}
+}
+
+func TestListInvalidAndUnavailable(t *testing.T) {
+	handler := NewHandler(Dependencies{Repository: notificationStoreStub{t: t, err: errors.New("private database detail")}})
+	for _, tc := range []struct{ query, field string }{
+		{"status=", "status"},
+		{"status=unknown", "status"},
+		{"status=pending&status=pending", "status"},
+		{"channel=mail", "channel"},
+		{"batch_id=invalid", "batch_id"},
+		{"limit=", "limit"},
+		{"limit=0", "limit"},
+		{"limit=101", "limit"},
+		{"limit=1.5", "limit"},
+		{"created_from=2026-01-02", "created_from"},
+		{"created_from=2026-01-02T1:00:00Z", "created_from"},
+		{"created_before=2026-01-02T01:00:00", "created_before"},
+		{"created_before=2026-01-02T01:00:00%2B24:00", "created_before"},
+		{"created_from=2026-01-02T01:00:00Z&created_before=2026-01-02T01:00:00Z", "created_before"},
+		{"created_from=2026-01-03T01:00:00Z&created_before=2026-01-02T01:00:00Z", "created_before"},
+		{"cursor=", "cursor"},
+		{"cursor=e30", "cursor"},
+		{"cursor=e30%3D", "cursor"},
+		{"cursor=" + strings.Repeat("a", 513), "cursor"},
+		{"channel=%ZZ", ""},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			w := serve(handler, httptest.NewRequest(http.MethodGet, singlePath+"?"+tc.query, nil))
+			assertAPIError(t, w, http.StatusBadRequest, "invalid_request", tc.field)
+		})
+	}
+	assertUnavailable(t, serve(handler, httptest.NewRequest(http.MethodGet, singlePath, nil)))
+}
+
+func TestListPostgres(t *testing.T) {
+	repo, dsn := openNotificationTestDatabase(t)
+	handler := NewHandler(Dependencies{Repository: repo})
+	inputs := []domain.CreateInput{
+		testSMS("tie 1"), testSMS("tie 2"), testSMS("tie 3"), testSMS("lower bound"),
+		testSMS("upper bound"), testSMS("cancelled"),
+		{Recipient: "reader@example.com", Channel: domain.ChannelEmail, Content: "other channel", Priority: domain.PriorityNormal},
+	}
+	batch, err := repo.CreateBatch(t.Context(), inputs, "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err := repo.Create(t.Context(), testSMS("outside the batch"), "", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Cancel(t.Context(), batch.NotificationIDs[5]); err != nil {
+		t.Fatal(err)
+	}
+
+	tied := time.Date(2026, time.April, 15, 12, 0, 0, 123456000, time.UTC)
+	lower, upper := tied.Add(-time.Second), tied.Add(time.Second)
+	conn, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	for i, id := range append(append([]string(nil), batch.NotificationIDs...), outside.ID) {
+		createdAt := tied
+		switch i {
+		case 3:
+			createdAt = lower
+		case 4:
+			createdAt = upper
+		}
+		if _, err := conn.Exec(t.Context(), "UPDATE notifications SET created_at = $1 WHERE id = $2", createdAt, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	query := url.Values{
+		"status":         {"pending"},
+		"channel":        {"sms"},
+		"batch_id":       {batch.BatchID},
+		"created_from":   {lower.Format(time.RFC3339Nano)},
+		"created_before": {upper.Format(time.RFC3339Nano)},
+		"limit":          {"2"},
+	}
+	type listPage struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+		NextCursor string `json:"next_cursor"`
+	}
+	request := func(values url.Values) *http.Request {
+		return httptest.NewRequest(http.MethodGet, singlePath+"?"+values.Encode(), nil)
+	}
+	first := readOK[listPage](t, serve(handler, request(query)))
+	if len(first.Items) != 2 || first.NextCursor == "" || len(first.NextCursor) > 512 ||
+		strings.ContainsAny(first.NextCursor, "=+/") {
+		t.Fatalf("invalid first page: %+v", first)
+	}
+	query.Set("cursor", first.NextCursor)
+	for _, tc := range []struct{ field, value string }{
+		{"status", "cancelled"}, {"channel", "email"}, {"batch_id", unknownNotificationID},
+		{"created_from", lower.Add(-time.Second).Format(time.RFC3339Nano)},
+		{"created_before", upper.Add(time.Second).Format(time.RFC3339Nano)},
+	} {
+		original := query.Get(tc.field)
+		query.Set(tc.field, tc.value)
+		assertAPIError(t, serve(handler, request(query)), http.StatusBadRequest, "invalid_request", "cursor")
+		query.Set(tc.field, original)
+	}
+
+	query.Set("batch_id", strings.ToUpper(batch.BatchID))
+	query.Set("created_from", lower.In(time.FixedZone("", 3*60*60)).Format(time.RFC3339Nano))
+	query.Set("limit", "1")
+	second := readOK[listPage](t, serve(handler, request(query)))
+	if len(second.Items) != 1 || second.NextCursor == "" || second.NextCursor == first.NextCursor {
+		t.Fatalf("invalid second page: %+v", second)
+	}
+	query.Set("cursor", second.NextCursor)
+	lastResponse := serve(handler, request(query))
+	last := readOK[listPage](t, lastResponse)
+	if len(last.Items) != 1 || last.NextCursor != "" || bytes.Contains(lastResponse.Body.Bytes(), []byte("next_cursor")) {
+		t.Fatalf("invalid final page: %s", lastResponse.Body)
+	}
+
+	expected := append([]string(nil), batch.NotificationIDs[:3]...)
+	slices.SortFunc(expected, func(a, b string) int { return strings.Compare(b, a) })
+	expected = append(expected, batch.NotificationIDs[3])
+	got := []string{first.Items[0].ID, first.Items[1].ID, second.Items[0].ID, last.Items[0].ID}
+	if !slices.Equal(got, expected) {
+		t.Fatalf("paginated IDs = %v, want %v", got, expected)
+	}
+
+	empty := readOK[listPage](t, serve(handler, request(url.Values{"batch_id": {unknownNotificationID}})))
+	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != "" {
+		t.Fatalf("empty page = %+v", empty)
+	}
+}
+
+func openNotificationTestDatabase(t *testing.T) (*repository.Postgres, string) {
+	t.Helper()
+	dsn := testsupport.StartPostgres(t).NewDatabase(t)
+	migrateNotificationTestDatabase(t, dsn)
+	repo, err := repository.Open(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(repo.Close)
+	return repo, dsn
+}
+
+func testSMS(content string) domain.CreateInput {
+	return domain.CreateInput{Recipient: "+905551234567", Channel: domain.ChannelSMS, Content: content, Priority: domain.PriorityNormal}
+}
+
+func readOK[T any](t *testing.T, w *httptest.ResponseRecorder) T {
+	t.Helper()
+	var result T
+	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("X-Correlation-ID") == "" {
+		t.Fatalf("expected a JSON 200 response with correlation ID, got %d %s %v", w.Code, w.Body, w.Header())
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode successful response: %v", err)
+	}
+	return result
+}
+
+func assertUnavailable(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	assertAPIError(t, w, http.StatusServiceUnavailable, "unavailable", "")
+	if strings.Contains(w.Body.String(), "private database detail") {
+		t.Fatalf("response disclosed the storage error: %s", w.Body)
+	}
+}
+
+func (s notificationStoreStub) Get(context.Context, string) (domain.Notification, error) {
+	return s.notification, s.err
+}
+
+func (s notificationStoreStub) GetBatch(context.Context, string) (repository.BatchStatus, error) {
+	return s.batch, s.err
+}
+
+func (s notificationStoreStub) Cancel(context.Context, string) (domain.Notification, error) {
+	return s.notification, s.err
+}
+
+func (s notificationStoreStub) List(context.Context, repository.ListFilter, *repository.ListCursor, int) (repository.NotificationPage, error) {
+	return repository.NotificationPage{Items: []domain.Notification{s.notification}}, s.err
 }

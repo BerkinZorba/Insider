@@ -2,7 +2,6 @@ package api
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,11 +83,7 @@ func (h createHandler) createBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func parseCreateRequest(w http.ResponseWriter, r *http.Request) (createPayload, *requestProblem) {
-	correlationID, problem := requestID(r.Header, correlationHeader)
-	if correlationID == "" {
-		correlationID = rand.Text()
-	}
-	w.Header().Set(correlationHeader, correlationID)
+	correlationID, problem := setCorrelationID(w, r)
 	if problem != nil {
 		return createPayload{}, problem
 	}

@@ -47,8 +47,12 @@ func createFailure(err error) *requestProblem {
 	case errors.Is(err, repository.ErrInvalidBatchSize):
 		return invalidBatchSize()
 	default:
-		return &requestProblem{http.StatusServiceUnavailable, "unavailable", "Notification storage unavailable", ""}
+		return storageUnavailable()
 	}
+}
+
+func storageUnavailable() *requestProblem {
+	return &requestProblem{http.StatusServiceUnavailable, "unavailable", "Notification storage unavailable", ""}
 }
 
 func writeProblem(w http.ResponseWriter, problem *requestProblem) {
