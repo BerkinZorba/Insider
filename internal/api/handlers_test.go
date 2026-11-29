@@ -151,7 +151,11 @@ func TestCreatePostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close(t.Context())
+		defer func() {
+			if err := conn.Close(t.Context()); err != nil {
+				t.Errorf("close PostgreSQL test connection: %v", err)
+			}
+		}()
 		var notifications, batches, keys int
 		err = conn.QueryRow(t.Context(), `SELECT
 			(SELECT count(*) FROM notifications),
@@ -561,7 +565,11 @@ func TestListPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(t.Context())
+	defer func() {
+		if err := conn.Close(t.Context()); err != nil {
+			t.Errorf("close PostgreSQL test connection: %v", err)
+		}
+	}()
 	for i, id := range append(append([]string(nil), batch.NotificationIDs...), outside.ID) {
 		createdAt := tied
 		switch i {

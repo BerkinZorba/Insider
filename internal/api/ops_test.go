@@ -51,7 +51,11 @@ func TestHealthReflectsDatabaseAndMigrationState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(t.Context())
+	defer func() {
+		if err := conn.Close(t.Context()); err != nil {
+			t.Errorf("close PostgreSQL test connection: %v", err)
+		}
+	}()
 	if _, err := conn.Exec(t.Context(), "UPDATE schema_migrations SET dirty = true"); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +88,11 @@ func TestMetricsAPIScrapesEligibleQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(t.Context())
+	defer func() {
+		if err := conn.Close(t.Context()); err != nil {
+			t.Errorf("close PostgreSQL test connection: %v", err)
+		}
+	}()
 	if _, err := conn.Exec(t.Context(), "UPDATE notifications SET status = 'queued' WHERE id = $1", batch.NotificationIDs[1]); err != nil {
 		t.Fatal(err)
 	}
