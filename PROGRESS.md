@@ -33,7 +33,7 @@ Milestone 4.1 is complete. The final delivery gate remains open. See [the implem
 
 - [x] 4.1 Required Compose smoke and README
 - [x] 4.2 Optional scheduling
-- [ ] 4.3 Optional templates
+- [x] 4.3 Optional templates
 - [ ] 4.4 Optional CI
 - [ ] 4.5 Optional DLQ inspection/replay
 - [ ] 4.6 Optional WebSocket status

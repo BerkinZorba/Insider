@@ -8,11 +8,13 @@ import (
 
 // Keep the canonical representation independent of the public API encoding.
 type canonicalNotification struct {
-	Recipient   string     `json:"recipient"`
-	Channel     Channel    `json:"channel"`
-	Content     string     `json:"content"`
-	Priority    Priority   `json:"priority"`
-	ScheduledAt *time.Time `json:"scheduled_at,omitempty"`
+	Recipient   string            `json:"recipient"`
+	Channel     Channel           `json:"channel"`
+	Content     string            `json:"content"`
+	Priority    Priority          `json:"priority"`
+	ScheduledAt *time.Time        `json:"scheduled_at,omitempty"`
+	TemplateID  string            `json:"template_id,omitempty"`
+	Variables   map[string]string `json:"variables,omitempty"`
 }
 
 // HashCreate hashes the typed single-notification request.
@@ -38,7 +40,7 @@ func canonicalize(input CreateInput) canonicalNotification {
 	}
 	return canonicalNotification{
 		Recipient: input.Recipient, Channel: input.Channel, Content: input.Content,
-		Priority: input.Priority, ScheduledAt: scheduledAt,
+		Priority: input.Priority, ScheduledAt: scheduledAt, TemplateID: input.TemplateID, Variables: input.Variables,
 	}
 }
 

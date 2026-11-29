@@ -9,6 +9,31 @@ tags:
   - name: Notifications
   - name: Operations
 paths:
+  /templates:
+    post:
+      tags: [Notifications]
+      operationId: createTemplate
+      summary: Store a reusable notification template
+      parameters:
+        - $ref: '#/components/parameters/CorrelationID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTemplate'}
+      responses:
+        '201':
+          description: The template and its UUID for use in notification creation.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Template'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /notifications:
     post:
       tags: [Notifications]
@@ -245,7 +270,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     Conflict:
-      description: Idempotency key used with different input, or cancellation cannot win the claim/state race.
+      description: An idempotency key used with different input, an illegal cancellation state, or a duplicate template name.
       headers:
         X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
       content:
@@ -286,11 +311,13 @@ components:
     CreateNotification:
       type: object
       additionalProperties: false
-      required: [recipient, channel, content, priority]
+      required: [recipient, channel, priority]
       description: >
         Count Unicode code points. Reject invalid UTF-8, NUL characters, all-whitespace
         content, leading/trailing recipient whitespace, unknown fields and trailing JSON.
         Email must be a bare address and push a non-whitespace opaque token.
+        Use either literal content or a template from the same channel. Rendered text is
+        validated against the channel limit and stored at acceptance.
       properties:
         recipient: {type: string, minLength: 1, maxLength: 512}
         channel: {$ref: '#/components/schemas/Channel'}
@@ -300,6 +327,23 @@ components:
           type: string
           format: date-time
           description: Optional RFC3339 timestamp in the future at first acceptance. Fractional precision beyond microseconds is rounded up for delivery eligibility.
+        template_id:
+          type: string
+          format: uuid
+          description: Identifier returned by POST /templates.
+        variables:
+          type: object
+          additionalProperties: {type: string}
+          description: String values indexed by case-sensitive placeholder names. Every referenced name is required. Values are substituted once as literal text.
+      allOf:
+        - oneOf:
+            - required: [content]
+              not:
+                anyOf:
+                  - required: [template_id]
+                  - required: [variables]
+            - required: [template_id]
+              not: {required: [content]}
       oneOf:
         - properties:
             channel: {enum: [sms]}
@@ -313,6 +357,29 @@ components:
             channel: {enum: [push]}
             recipient: {pattern: '^\S+$'}
             content: {maxLength: 200}
+    CreateTemplate:
+      type: object
+      additionalProperties: false
+      required: [name, channel, body]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 120, description: Unique nonblank template name.}
+        channel: {$ref: '#/components/schemas/Channel'}
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+          description: Nonblank text with optional placeholders of the form {{name}}. Names start with an ASCII letter or underscore and contain up to 64 ASCII letters, digits, or underscores.
+          example: 'Hello {{name}}'
+    Template:
+      type: object
+      required: [id, name, channel, body, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        channel: {$ref: '#/components/schemas/Channel'}
+        body: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
     CreateBatch:
       type: object
       additionalProperties: false
@@ -410,7 +477,7 @@ components:
       properties:
         code:
           type: string
-          enum: [invalid_request, not_found, idempotency_conflict, illegal_state, payload_too_large, unsupported_media_type, unavailable]
+          enum: [invalid_request, not_found, idempotency_conflict, template_name_conflict, illegal_state, payload_too_large, unsupported_media_type, unavailable]
         message: {type: string, minLength: 1}
         correlation_id: {type: string, minLength: 1, maxLength: 128}
         field: {type: string}

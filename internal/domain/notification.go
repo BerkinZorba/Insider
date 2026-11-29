@@ -68,4 +68,6 @@ type CreateInput struct {
 	Content     string
 	Priority    Priority
 	ScheduledAt *time.Time
+	TemplateID  string
+	Variables   map[string]string
 }

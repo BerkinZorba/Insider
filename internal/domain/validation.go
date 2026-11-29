@@ -52,15 +52,8 @@ func ScheduleForStorage(at time.Time) time.Time {
 
 // ValidateCreate checks the input as supplied, preserving its text for delivery.
 func ValidateCreate(input CreateInput) error {
-	var contentLimit int
-	switch input.Channel {
-	case ChannelSMS:
-		contentLimit = 160
-	case ChannelEmail:
-		contentLimit = 10000
-	case ChannelPush:
-		contentLimit = 200
-	default:
+	limit := channelContentLimit(input.Channel)
+	if limit == 0 {
 		return &ValidationError{"channel", "must be sms, email, or push"}
 	}
 
@@ -89,13 +82,43 @@ func ValidateCreate(input CreateInput) error {
 		}
 	}
 
-	if !validText(input.Content) || strings.TrimSpace(input.Content) == "" {
+	if input.TemplateID != "" {
+		if input.Content != "" {
+			return &ValidationError{"content", "must be omitted with template_id"}
+		}
+		return nil
+	}
+	if input.Variables != nil {
+		return &ValidationError{"variables", "requires template_id"}
+	}
+	return validateContent(input.Content, limit)
+}
+
+func channelContentLimit(channel Channel) int {
+	switch channel {
+	case ChannelSMS:
+		return 160
+	case ChannelEmail:
+		return 10000
+	case ChannelPush:
+		return 200
+	default:
+		return 0
+	}
+}
+
+func validateContent(content string, limit int) error {
+	if !validText(content) || strings.TrimSpace(content) == "" {
 		return &ValidationError{"content", "must be nonblank UTF-8 text without NUL"}
 	}
-	if utf8.RuneCountInString(input.Content) > contentLimit {
-		return &ValidationError{"content", fmt.Sprintf("must contain at most %d Unicode characters", contentLimit)}
+	if utf8.RuneCountInString(content) > limit {
+		return contentTooLong(limit)
 	}
 	return nil
+}
+
+func contentTooLong(limit int) error {
+	return &ValidationError{"content", fmt.Sprintf("must contain at most %d Unicode characters", limit)}
 }
 
 func validText(s string) bool {

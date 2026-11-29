@@ -100,7 +100,12 @@ func parseCreateRequest(w http.ResponseWriter, r *http.Request) (createPayload, 
 	if problem != nil {
 		return createPayload{}, problem
 	}
+	payload, problem := parseJSONPayload(w, r)
+	payload.key, payload.correlationID = key, correlationID
+	return payload, problem
+}
 
+func parseJSONPayload(w http.ResponseWriter, r *http.Request) (createPayload, *requestProblem) {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
 		return createPayload{}, &requestProblem{http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json", ""}
@@ -112,7 +117,7 @@ func parseCreateRequest(w http.ResponseWriter, r *http.Request) (createPayload, 
 	// encoding/json replaces invalid UTF-8 with U+FFFD. Check raw bytes
 	// before decoding so a malformed request cannot change its content.
 	body := transform.NewReader(http.MaxBytesReader(w, r.Body, maxCreateBytes), encoding.UTF8Validator)
-	return createPayload{decoder: json.NewDecoder(body), body: body, key: key, correlationID: correlationID}, nil
+	return createPayload{decoder: json.NewDecoder(body), body: body}, nil
 }
 
 func requestID(header http.Header, name string) (string, *requestProblem) {
@@ -147,8 +152,10 @@ func (p createPayload) finish() *requestProblem {
 }
 
 func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput, *requestProblem) {
-	var recipient, channel, content, priority string
+	var recipient, channel, content, priority, templateID string
 	var scheduledAt *time.Time
+	var variables map[string]string
+	var contentSupplied bool
 	fields := map[string]*string{"recipient": &recipient, "channel": &channel, "content": &content, "priority": &priority}
 	fieldPath := func(name string) string {
 		if path == "" {
@@ -157,35 +164,50 @@ func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput,
 		return path + "." + name
 	}
 	problem := decodeObject(decoder, path, func(name string) *requestProblem {
-		field, ok := fields[name]
-		if !ok && name != "scheduled_at" {
+		field := fieldPath(name)
+		if name == "variables" {
+			var problem *requestProblem
+			variables, problem = decodeTemplateVariables(decoder, field)
+			return problem
+		}
+		fieldValue, known := fields[name]
+		if !known && name != "scheduled_at" && name != "template_id" {
 			return invalidRequest(path, "Unknown notification field")
 		}
-		token, err := decoder.Token()
-		if err != nil {
-			return invalidBody(fieldPath(name), err)
+		value, problem := decodeString(decoder, field)
+		if problem != nil {
+			return problem
 		}
-		value, ok := token.(string)
-		if !ok {
-			return invalidRequest(fieldPath(name), "Expected a JSON string")
-		}
-		if name == "scheduled_at" {
+		switch name {
+		case "scheduled_at":
 			at, err := domain.ParseScheduledAt(value)
 			if err != nil {
-				return invalidRequest(fieldPath(name), "must be an RFC3339 timestamp")
+				return invalidRequest(field, "must be an RFC3339 timestamp")
 			}
 			scheduledAt = &at
-			return nil
+		case "template_id":
+			id, valid := canonicalUUID(value)
+			if !valid {
+				return invalidRequest(field, "Expected a UUID")
+			}
+			templateID = id
+		default:
+			*fieldValue = value
+			if name == "content" {
+				contentSupplied = true
+			}
 		}
-		*field = value
 		return nil
 	})
 	if problem != nil {
 		return domain.CreateInput{}, problem
 	}
+	if templateID != "" && contentSupplied {
+		return domain.CreateInput{}, invalidRequest(fieldPath("content"), "must be omitted with template_id")
+	}
 
 	input := domain.CreateInput{Recipient: recipient, Channel: domain.Channel(channel), Content: content,
-		Priority: domain.Priority(priority), ScheduledAt: scheduledAt}
+		Priority: domain.Priority(priority), ScheduledAt: scheduledAt, TemplateID: templateID, Variables: variables}
 	if err := domain.ValidateCreate(input); err != nil {
 		var invalid *domain.ValidationError
 		if errors.As(err, &invalid) {
@@ -194,6 +216,17 @@ func decodeNotification(decoder *json.Decoder, path string) (domain.CreateInput,
 		return domain.CreateInput{}, invalidRequest(path, "Invalid notification")
 	}
 	return input, nil
+}
+
+func decodeString(decoder *json.Decoder, field string) (string, *requestProblem) {
+	token, err := decoder.Token()
+	if err != nil {
+		return "", invalidBody(field, err)
+	}
+	if value, ok := token.(string); ok {
+		return value, nil
+	}
+	return "", invalidRequest(field, "Expected a JSON string")
 }
 
 func decodeBatch(decoder *json.Decoder) ([]domain.CreateInput, *requestProblem) {

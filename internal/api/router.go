@@ -17,6 +17,7 @@ type createRepository interface {
 
 type notificationRepository interface {
 	createRepository
+	templateRepository
 	Ready(context.Context) error
 	QueueDepth(context.Context) (map[domain.Channel]int64, error)
 	Get(ctx context.Context, id string) (domain.Notification, error)
@@ -38,11 +39,13 @@ func NewHandler(deps Dependencies) http.Handler {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	create := createHandler{repository: deps.Repository, logger: logger}
+	templates := templateHandler{repository: deps.Repository}
 	notifications := notificationHandler{repository: deps.Repository}
 	ops := operationsHandler{repository: deps.Repository}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notifications", create.create)
 	mux.HandleFunc("POST /notifications/batches", create.createBatch)
+	mux.HandleFunc("POST /templates", withCorrelation(templates.create))
 	mux.HandleFunc("GET /notifications", withCorrelation(notifications.list))
 	mux.HandleFunc("GET /notifications/{id}", withCorrelation(notifications.notificationOperation(notificationRepository.Get)))
 	mux.HandleFunc("GET /notifications/batches/{batch_id}", withCorrelation(notifications.getBatchStatus))

@@ -89,6 +89,10 @@ func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, co
 	}
 
 	return createAtomically(ctx, p.pool, singleOperation, key, hash, func(tx pgx.Tx) (AcceptedNotification, string, error) {
+		content, err := contentForInsert(ctx, tx, input, nil)
+		if err != nil {
+			return AcceptedNotification{}, "", err
+		}
 		var now time.Time
 		due, err := scheduleForInsert(ctx, tx, input.ScheduledAt, &now)
 		if err != nil {
@@ -96,7 +100,7 @@ func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, co
 		}
 		accepted := AcceptedNotification{ID: newID()}
 		err = tx.QueryRow(ctx, insertNotificationSQL+" RETURNING status, created_at",
-			accepted.ID, nil, nil, input.Recipient, input.Channel, input.Content, input.Priority, correlationID, due,
+			accepted.ID, nil, nil, input.Recipient, input.Channel, content, input.Priority, correlationID, due,
 		).Scan(&accepted.Status, &accepted.CreatedAt)
 		return accepted, accepted.ID, err
 	})
@@ -127,7 +131,12 @@ func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput,
 
 		var inserts pgx.Batch
 		var now time.Time
+		templates := make(map[string]templateText)
 		for i, input := range inputs {
+			content, err := contentForInsert(ctx, tx, input, templates)
+			if err != nil {
+				return AcceptedBatch{}, "", batchFieldError(i, err)
+			}
 			due, err := scheduleForInsert(ctx, tx, input.ScheduledAt, &now)
 			if err != nil {
 				return AcceptedBatch{}, "", batchFieldError(i, err)
@@ -135,7 +144,7 @@ func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput,
 			id := newID()
 			accepted.NotificationIDs[i] = id
 			inserts.Queue(insertNotificationSQL, id, accepted.BatchID, i+1,
-				input.Recipient, input.Channel, input.Content, input.Priority, correlationID, due)
+				input.Recipient, input.Channel, content, input.Priority, correlationID, due)
 		}
 		if err := tx.SendBatch(ctx, &inserts).Close(); err != nil {
 			return AcceptedBatch{}, "", fmt.Errorf("insert batch members: %w", err)

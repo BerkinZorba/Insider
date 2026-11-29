@@ -68,6 +68,7 @@ api "$API/metrics" | awk '/^notifications_queue_depth_up 1$/ { print; found=1 } 
 | --- | --- |
 | `POST /notifications` | Accept one notification and return `202` with its ID. |
 | `POST /notifications/batches` | Accept 1–1,000 notifications atomically and return `202` with batch and item IDs. |
+| `POST /templates` | Store a named template and return `201` with its ID. A duplicate name returns `409`. |
 | `GET /notifications/{id}` | Read current status, attempt count, and receipt or failure reason. |
 | `GET /notifications/batches/{batch_id}` | Read the batch total and counts by status. |
 | `GET /notifications` | List newest first. Filter by `status`, `channel`, `batch_id`, `created_from`, and `created_before`. Use `next_cursor` with the same filters for the next page. |
@@ -88,6 +89,24 @@ jq -n --arg at "$SCHEDULED_AT" \
   curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- \
     http://127.0.0.1:8080/notifications
 ```
+
+## Reuse notification templates
+
+Store a template with a unique `name`, its `channel`, and a text `body`. Placeholders use `{{name}}` with case-sensitive ASCII letters, digits, and underscores. The first character must be a letter or underscore. Send `template_id` and any required string `variables` in place of `content` on a notification or batch item. The notification channel must match the template channel.
+
+```bash
+API=http://127.0.0.1:8080
+TEMPLATE_ID=$(jq -n --arg name "welcome-$(date +%s)-$$-$RANDOM" \
+  '{name:$name,channel:"sms",body:"Hello {{name}}!"}' |
+  curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- \
+    "$API/templates" | jq -er '.id')
+jq -n --arg id "$TEMPLATE_ID" \
+  '{recipient:"+12025550123",channel:"sms",priority:"normal",template_id:$id,variables:{name:"Ada"}}' |
+  curl --fail --silent --show-error -H 'Content-Type: application/json' --data-binary @- \
+    "$API/notifications"
+```
+
+The API substitutes each placeholder once, validates the result against the channel’s content rules, and stores the rendered text with the job. Variable values are inserted literally. Worker restarts and retries use the stored text. Idempotent replays return the original acceptance without rendering again.
 
 ## Architecture
 

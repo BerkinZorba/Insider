@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const minimumMigrationVersion = 1
+const minimumMigrationVersion = 2
 
 // Postgres manages the application's connection pool.
 type Postgres struct {

@@ -49,7 +49,7 @@ func TestMigrations(t *testing.T) {
 			SELECT count(*) FROM (
 				SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace
 					AND relname IN ('notification_batches', 'notifications', 'delivery_attempts',
-					                'idempotency_keys', 'channel_rate_limits')
+					                'idempotency_keys', 'channel_rate_limits', 'templates')
 				UNION ALL
 				SELECT typname FROM pg_type WHERE typnamespace = 'public'::regnamespace
 					AND typname IN ('notification_channel', 'notification_priority', 'notification_status',
@@ -82,6 +82,10 @@ func TestMigrations(t *testing.T) {
 		checkReady(false)
 		m := migrationRunner(t, dsn)
 		checkReady(false)
+		if err := m.Steps(1); err != nil {
+			t.Fatal(err)
+		}
+		checkReady(false)
 		if err := m.Up(); err != nil {
 			t.Fatalf("apply up migration: %v", err)
 		}
@@ -90,7 +94,7 @@ func TestMigrations(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkReady(false)
-		if err := m.Force(2); err != nil {
+		if err := m.Force(3); err != nil {
 			t.Fatal(err)
 		}
 		checkReady(true)
@@ -150,8 +154,8 @@ func migrationRunnerAt(t *testing.T, dsn, dir string) *migrate.Migrate {
 func checkMigrationVersion(t *testing.T, m *migrate.Migrate) {
 	t.Helper()
 	version, dirty, err := m.Version()
-	if version != 1 || dirty || err != nil {
-		t.Fatalf("migration version = %d, dirty = %t, err = %v, want clean version 1", version, dirty, err)
+	if version != 2 || dirty || err != nil {
+		t.Fatalf("migration version = %d, dirty = %t, err = %v, want clean version 2", version, dirty, err)
 	}
 }
 

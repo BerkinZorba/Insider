@@ -739,6 +739,12 @@ func (s notificationStoreStub) Get(context.Context, string) (domain.Notification
 	return s.notification, s.err
 }
 
+func (s notificationStoreStub) CreateTemplate(context.Context, string, domain.Channel, string) (repository.Template, error) {
+	s.t.Helper()
+	s.t.Fatal("unexpected template creation")
+	return repository.Template{}, nil
+}
+
 func (s notificationStoreStub) GetBatch(context.Context, string) (repository.BatchStatus, error) {
 	return s.batch, s.err
 }
