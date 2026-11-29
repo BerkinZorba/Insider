@@ -35,6 +35,7 @@ const (
 type Notification struct {
 	ID                string
 	BatchID           *string
+	ReplayOf          *string
 	BatchPosition     *int16
 	Recipient         string
 	Channel           Channel

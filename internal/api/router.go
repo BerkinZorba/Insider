@@ -18,6 +18,8 @@ type createRepository interface {
 type notificationRepository interface {
 	createRepository
 	templateRepository
+	dlqRepository
+	liveRepository
 	Ready(context.Context) error
 	QueueDepth(context.Context) (map[domain.Channel]int64, error)
 	Get(ctx context.Context, id string) (domain.Notification, error)
@@ -32,8 +34,23 @@ type Dependencies struct {
 	Logger     *slog.Logger
 }
 
+// Handler serves the API and owns the lifecycle of upgraded connections.
+type Handler struct {
+	mux  *http.ServeMux
+	live *liveHandler
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mux.ServeHTTP(w, r)
+}
+
+// ShutdownLive closes upgraded connections and waits for their listeners to exit.
+func (h *Handler) ShutdownLive(ctx context.Context) error {
+	return h.live.shutdown(ctx)
+}
+
 // NewHandler constructs the notification and operations routes.
-func NewHandler(deps Dependencies) http.Handler {
+func NewHandler(deps Dependencies) *Handler {
 	logger := deps.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
@@ -41,6 +58,8 @@ func NewHandler(deps Dependencies) http.Handler {
 	create := createHandler{repository: deps.Repository, logger: logger}
 	templates := templateHandler{repository: deps.Repository}
 	notifications := notificationHandler{repository: deps.Repository}
+	dlq := dlqHandler{repository: deps.Repository}
+	live := newLiveHandler(deps.Repository)
 	ops := operationsHandler{repository: deps.Repository}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notifications", create.create)
@@ -50,9 +69,12 @@ func NewHandler(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /notifications/{id}", withCorrelation(notifications.notificationOperation(notificationRepository.Get)))
 	mux.HandleFunc("GET /notifications/batches/{batch_id}", withCorrelation(notifications.getBatchStatus))
 	mux.HandleFunc("POST /notifications/{id}/cancel", withCorrelation(notifications.notificationOperation(notificationRepository.Cancel)))
+	mux.HandleFunc("GET /dlq", withCorrelation(dlq.list))
+	mux.HandleFunc("POST /dlq/{id}/replay", withCorrelation(dlq.replay))
+	mux.HandleFunc("GET /notifications/{id}/status/ws", withCorrelation(live.serve))
 	mux.HandleFunc("GET /health", ops.health)
 	mux.HandleFunc("GET /metrics", ops.metrics)
-	return mux
+	return &Handler{mux: mux, live: live}
 }
 
 func withCorrelation(next http.HandlerFunc) http.HandlerFunc {

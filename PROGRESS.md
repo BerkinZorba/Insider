@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-Milestone 4 passed its final delivery gate with scheduling, templates, and CI. See [the implementation plan](docs/plans/001-implementation-plan.md) for the optional tasks still available.
+Milestone 4 passed its final delivery gate with scheduling, templates, CI, dead-letter inspection and replay, and WebSocket status. Optional OpenTelemetry remains open in [the implementation plan](docs/plans/001-implementation-plan.md).
 
 ## Milestone 0 — Bootstrap
 
@@ -35,8 +35,8 @@ Milestone 4 passed its final delivery gate with scheduling, templates, and CI. S
 - [x] 4.2 Optional scheduling
 - [x] 4.3 Optional templates
 - [x] 4.4 Optional CI
-- [ ] 4.5 Optional DLQ inspection/replay
-- [ ] 4.6 Optional WebSocket status
+- [x] 4.5 Optional DLQ inspection/replay
+- [x] 4.6 Optional WebSocket status
 - [ ] 4.7 Optional OpenTelemetry
 - [x] Final gate
 
@@ -53,3 +53,10 @@ Milestone 4 passed its final delivery gate with scheduling, templates, and CI. S
 - The uncached race suite, `go vet ./...`, `golangci-lint run ./...` with zero issues, and `actionlint .github/workflows/ci.yml` passed. The workflow also passed under `act` on a local Docker-backed Ubuntu runner with Go 1.25.14 and disposable PostgreSQL 17. The GitHub-hosted run is pending.
 - The Compose smoke passed again after migration 002 preserved all 15 existing notification rows. The scheduling and template README examples passed against the mock, and the webhook example passed against a local HTTP 202 stand-in. Both project volumes were retained.
 - The burst test passed. Three samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 60.4–75.0 accepted attempts per second per channel and peaked at 81 in a rolling second.
+
+### Tasks 4.5 and 4.6 verification
+
+- The new unit and PostgreSQL integration tests failed before implementation and passed afterward. They cover dead-letter cursor ordering, concurrent idempotent replay, rollback on commit failure, a fresh attempt budget, preserved history, and refusal of ambiguous delivery. The streaming tests cover committed updates, rollback suppression, reconnect snapshots, slow-client write deadlines, disconnect cleanup, and graceful shutdown.
+- With Go 1.25.14 on Linux and PostgreSQL 17, `go test -race -count=1 ./...`, `go vet ./...`, and `golangci-lint run ./...` passed with zero warnings or lint issues. Graphify refreshed the code graph and retained every existing SQL node.
+- The Compose smoke and README API examples passed. A real worker delivered a DLQ replacement while the WebSocket reported `pending`, `processing`, and `delivered`. Stopping the API closed the active socket with code `1001`. The webhook example passed against a local HTTP 202 stand-in, and the Compose data volume was retained.
+- Three benchmark samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 70.1–75.9 accepted attempts per second per channel and peaked at 81 in a rolling second.

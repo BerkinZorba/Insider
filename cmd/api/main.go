@@ -36,9 +36,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	defer repo.Close()
 
+	handler := api.NewHandler(api.Dependencies{Repository: repo, Logger: logger})
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           api.NewHandler(api.Dependencies{Repository: repo, Logger: logger}),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveDone := make(chan error, 1)
@@ -51,14 +52,18 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}()
 	select {
 	case err := <-serveDone:
-		return err
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return errors.Join(err, handler.ShutdownLive(shutdown))
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		liveDone := make(chan error, 1)
+		go func() { liveDone <- handler.ShutdownLive(shutdown) }()
 		err := server.Shutdown(shutdown)
 		if err != nil {
 			_ = server.Close()
 		}
-		return errors.Join(err, <-serveDone)
+		return errors.Join(err, <-serveDone, <-liveDone)
 	}
 }

@@ -95,7 +95,7 @@ func finalizeReservation(ctx context.Context, tx pgx.Tx, operation createOperati
 	saved, err := tx.Exec(ctx, `
 		UPDATE idempotency_keys
 		SET response_body = $3,
-			notification_id = CASE WHEN operation = 'single' THEN $4::uuid END,
+			notification_id = CASE WHEN operation IN ('single', 'dlq_replay') THEN $4::uuid END,
 			batch_id = CASE WHEN operation = 'batch' THEN $4::uuid END
 		WHERE operation = $1 AND key = $2 AND response_body IS NULL`, operation, key, result, id)
 	if err != nil {

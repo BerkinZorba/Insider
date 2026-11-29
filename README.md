@@ -73,6 +73,9 @@ api "$API/metrics" | awk '/^notifications_queue_depth_up 1$/ { print; found=1 } 
 | `GET /notifications/batches/{batch_id}` | Read the batch total and counts by status. |
 | `GET /notifications` | List newest first. Filter by `status`, `channel`, `batch_id`, `created_from`, and `created_before`. Use `next_cursor` with the same filters for the next page. |
 | `POST /notifications/{id}/cancel` | Cancel work awaiting a claim. Repeat cancellation returns `200`. A claimed, delivered, or failed item returns `409`. |
+| `GET /dlq` | List failed notifications newest dead-letter first, with cursor pagination. |
+| `POST /dlq/{id}/replay` | Accept a linked replacement with a fresh attempt budget. Requires `Idempotency-Key`. |
+| `GET /notifications/{id}/status/ws` | Open a WebSocket with the current status and committed status changes. |
 | `GET /health` | Return `200` when PostgreSQL is reachable and migrations are ready, or `503` otherwise. |
 | `GET /metrics` | Read Prometheus metrics. The API exposes queue depth. The worker exposes delivery attempts and latency at `http://worker:9091/metrics` inside Compose. |
 
@@ -107,6 +110,31 @@ jq -n --arg id "$TEMPLATE_ID" \
 ```
 
 The API substitutes each placeholder once, validates the result against the channel’s content rules, and stores the rendered text with the job. Variable values are inserted literally. Worker restarts and retries use the stored text. Idempotent replays return the original acceptance without rendering again.
+
+## Inspect and replay dead letters
+
+Use `limit` from 1 to 100 (default 50). Pass the returned `next_cursor` as `cursor` to continue. A replay creates an immediately eligible standalone notification using the source recipient, channel, priority, and rendered content. The source remains in the DLQ with its original attempts. The replacement starts at attempt count zero and reports its source as `replay_of`.
+
+```bash
+API=http://127.0.0.1:8080
+curl --fail --silent --show-error "$API/dlq?limit=10" | jq .
+read -r -p 'Failed notification ID: ' FAILED_ID
+read -r -p 'Idempotency key for this replay: ' REPLAY_KEY
+curl --fail --silent --show-error --include -X POST \
+  -H "Idempotency-Key: $REPLAY_KEY" "$API/dlq/$FAILED_ID/replay"
+```
+
+Keep the same key when retrying a replay request. It returns the original `202`, replacement ID, and `Location` even after the replacement changes status. Reusing the key for a different source returns `409`. Replay has its own key scope. A different key can create another replacement for the same source. A nonfailed source or evidence of possible prior delivery, including `delivery_unknown`, also returns `409`.
+
+## Watch a notification
+
+Connect with a WebSocket client such as `websocat`, using the notification ID returned by creation or replay.
+
+```bash
+websocat "ws://127.0.0.1:8080/notifications/$ID/status/ws"
+```
+
+The first JSON text frame contains the current state, for example `{"id":"47ca4493-e3f9-4df3-bd71-d07e600c58c5","status":"pending"}`. Subsequent frames carry the ID and committed state. Reconnect to get a fresh snapshot after a disconnect. The API caps concurrent streams at 64 per process and disconnects clients that fall behind. During graceful shutdown, active streams receive a WebSocket going-away close frame.
 
 ## Architecture
 

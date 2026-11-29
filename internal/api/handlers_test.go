@@ -756,3 +756,15 @@ func (s notificationStoreStub) Cancel(context.Context, string) (domain.Notificat
 func (s notificationStoreStub) List(context.Context, repository.ListFilter, *repository.ListCursor, int) (repository.NotificationPage, error) {
 	return repository.NotificationPage{Items: []domain.Notification{s.notification}}, s.err
 }
+
+func (s notificationStoreStub) ListDeadLetters(context.Context, *repository.DeadLetterCursor, int) (repository.DeadLetterPage, error) {
+	return repository.DeadLetterPage{}, s.err
+}
+
+func (s notificationStoreStub) ReplayDeadLetter(context.Context, string, string, string) (repository.AcceptedReplay, error) {
+	return repository.AcceptedReplay{}, s.err
+}
+
+func (s notificationStoreStub) WatchStatus(context.Context, string) (domain.Status, *repository.StatusStream, error) {
+	return "", nil, s.err
+}

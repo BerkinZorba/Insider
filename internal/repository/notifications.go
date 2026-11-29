@@ -187,7 +187,7 @@ func newID() string {
 
 const notificationColumnsSQL = `id, batch_id, batch_position, recipient, channel, content, priority, status, correlation_id,
 		attempt_count, available_at, scheduled_at, lease_token, lease_expires_at, provider_message_id,
-		failure_reason, dead_lettered_at, created_at, updated_at`
+		failure_reason, dead_lettered_at, created_at, updated_at, replay_of`
 
 const selectNotificationsSQL = "SELECT " + notificationColumnsSQL + " FROM notifications"
 
@@ -207,7 +207,7 @@ func scanNotification(row pgx.Row) (domain.Notification, error) {
 	var n domain.Notification
 	err := row.Scan(&n.ID, &n.BatchID, &n.BatchPosition, &n.Recipient, &n.Channel, &n.Content, &n.Priority,
 		&n.Status, &n.CorrelationID, &n.AttemptCount, &n.AvailableAt, &n.ScheduledAt, &n.LeaseToken,
-		&n.LeaseExpiresAt, &n.ProviderMessageID, &n.FailureReason, &n.DeadLetteredAt, &n.CreatedAt, &n.UpdatedAt)
+		&n.LeaseExpiresAt, &n.ProviderMessageID, &n.FailureReason, &n.DeadLetteredAt, &n.CreatedAt, &n.UpdatedAt, &n.ReplayOf)
 	return n, err
 }
 

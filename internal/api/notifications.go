@@ -21,6 +21,7 @@ type notificationHandler struct {
 type notificationResponse struct {
 	ID                string          `json:"id"`
 	BatchID           *string         `json:"batch_id,omitempty"`
+	ReplayOf          *string         `json:"replay_of,omitempty"`
 	Recipient         string          `json:"recipient"`
 	Channel           domain.Channel  `json:"channel"`
 	Content           string          `json:"content"`
@@ -30,6 +31,7 @@ type notificationResponse struct {
 	ScheduledAt       *time.Time      `json:"scheduled_at,omitempty"`
 	ProviderMessageID *string         `json:"provider_message_id,omitempty"`
 	FailureReason     *string         `json:"failure_reason,omitempty"`
+	DeadLetteredAt    *time.Time      `json:"dead_lettered_at,omitempty"`
 	CreatedAt         time.Time       `json:"created_at"`
 	UpdatedAt         time.Time       `json:"updated_at"`
 }
@@ -41,9 +43,9 @@ type notificationPageResponse struct {
 
 func publicNotification(n domain.Notification) notificationResponse {
 	return notificationResponse{
-		ID: n.ID, BatchID: n.BatchID, Recipient: n.Recipient, Channel: n.Channel, Content: n.Content,
+		ID: n.ID, BatchID: n.BatchID, ReplayOf: n.ReplayOf, Recipient: n.Recipient, Channel: n.Channel, Content: n.Content,
 		Priority: n.Priority, Status: n.Status, AttemptCount: n.AttemptCount, ScheduledAt: n.ScheduledAt, ProviderMessageID: n.ProviderMessageID,
-		FailureReason: n.FailureReason, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
+		FailureReason: n.FailureReason, DeadLetteredAt: n.DeadLetteredAt, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt,
 	}
 }
 
@@ -86,14 +88,19 @@ func (h notificationHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, notificationFailure(err))
 		return
 	}
-	result := notificationPageResponse{Items: make([]notificationResponse, len(page.Items))}
-	for i, n := range page.Items {
-		result.Items[i] = publicNotification(n)
-	}
+	result := notificationPageResponse{Items: publicNotifications(page.Items)}
 	if page.Next != nil {
 		result.NextCursor = encodeListCursor(*page.Next, request.filter)
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func publicNotifications(items []domain.Notification) []notificationResponse {
+	result := make([]notificationResponse, len(items))
+	for i, n := range items {
+		result[i] = publicNotification(n)
+	}
+	return result
 }
 
 func pathUUID(w http.ResponseWriter, r *http.Request, field string) (string, bool) {

@@ -189,6 +189,108 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '503': {$ref: '#/components/responses/Unavailable'}
+  /dlq:
+    get:
+      tags: [Notifications]
+      operationId: listDeadLetters
+      summary: List failed notifications by dead-letter time and UUID, newest first
+      parameters:
+        - $ref: '#/components/parameters/CorrelationID'
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+        - name: cursor
+          in: query
+          description: Opaque token from the previous dead-letter page.
+          schema: {type: string, minLength: 1, maxLength: 512, pattern: '^[A-Za-z0-9_-]+$'}
+      responses:
+        '200':
+          description: A page of failed notifications with their dead-letter times.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /dlq/{id}/replay:
+    post:
+      tags: [Notifications]
+      operationId: replayDeadLetter
+      summary: Accept a replacement for a safely replayable failed notification
+      description: >
+        Creates an immediately eligible standalone notification with zero attempts and
+        a replay_of link. The source and its attempt history are retained.
+        A nonfailed source or evidence of possible prior delivery yields 409.
+      parameters:
+        - $ref: '#/components/parameters/NotificationID'
+        - $ref: '#/components/parameters/CorrelationID'
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Scoped to DLQ replay. Reuse for the same source returns the original 202 and Location. Reuse for a different source yields 409.
+          schema: {type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._~-]+$'}
+      responses:
+        '202':
+          description: Replacement accepted or the original acceptance returned for this key.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+            Location:
+              description: Relative URL of the replacement notification.
+              schema: {type: string, example: /notifications/47ca4493-e3f9-4df3-bd71-d07e600c58c5}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AcceptedReplay'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /notifications/{id}/status/ws:
+    get:
+      tags: [Notifications]
+      operationId: watchNotificationStatus
+      summary: Stream committed status changes for one notification over WebSocket
+      description: >
+        The first text frame contains the current status. Subsequent text frames carry
+        committed status changes with only id and status. Reconnecting takes a fresh
+        snapshot. Clients can reconnect after interruption or when their connection falls
+        behind. Graceful server shutdown closes active sockets with code 1001.
+      parameters:
+        - $ref: '#/components/parameters/NotificationID'
+        - $ref: '#/components/parameters/CorrelationID'
+      x-websocket-message:
+        $ref: '#/components/schemas/LiveStatus'
+      responses:
+        '101':
+          description: WebSocket connection established.
+          headers:
+            X-Correlation-ID: {$ref: '#/components/headers/CorrelationID'}
+            Upgrade:
+              schema: {type: string, enum: [websocket]}
+        '400':
+          description: Invalid UUID, correlation ID, or WebSocket handshake.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/plain:
+              schema: {type: string}
+        '403':
+          description: The browser Origin differs from the API host.
+          content:
+            text/plain:
+              schema: {type: string}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '426':
+          description: WebSocket upgrade required.
+          headers:
+            Upgrade:
+              schema: {type: string, enum: [websocket]}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+            text/plain:
+              schema: {type: string}
+        '503': {$ref: '#/components/responses/Unavailable'}
   /health:
     get:
       tags: [Operations]
@@ -397,6 +499,21 @@ components:
         id: {type: string, format: uuid}
         status: {type: string, enum: [pending, scheduled]}
         created_at: {type: string, format: date-time}
+    AcceptedReplay:
+      type: object
+      required: [id, replay_of, status, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        replay_of: {type: string, format: uuid}
+        status: {type: string, enum: [pending]}
+        created_at: {type: string, format: date-time}
+    LiveStatus:
+      type: object
+      additionalProperties: false
+      required: [id, status]
+      properties:
+        id: {type: string, format: uuid}
+        status: {$ref: '#/components/schemas/Status'}
     AcceptedBatch:
       type: object
       required: [batch_id, notification_ids, created_at]
@@ -415,6 +532,10 @@ components:
       properties:
         id: {type: string, format: uuid}
         batch_id: {type: string, format: uuid}
+        replay_of:
+          type: string
+          format: uuid
+          description: Source notification ID, present for a DLQ replay.
         recipient: {type: string}
         channel: {$ref: '#/components/schemas/Channel'}
         content: {type: string}
@@ -428,7 +549,13 @@ components:
         provider_message_id: {type: string, minLength: 1}
         failure_reason:
           type: string
-          enum: [permanent_provider_error, retry_exhausted, delivery_unknown]
+          minLength: 1
+          maxLength: 64
+          example: delivery_unknown
+        dead_lettered_at:
+          type: string
+          format: date-time
+          description: Time the notification entered the dead-letter queue.
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     BatchStatus:
@@ -477,7 +604,7 @@ components:
       properties:
         code:
           type: string
-          enum: [invalid_request, not_found, idempotency_conflict, template_name_conflict, illegal_state, payload_too_large, unsupported_media_type, unavailable]
+          enum: [invalid_request, not_found, idempotency_conflict, template_name_conflict, illegal_state, payload_too_large, unsupported_media_type, upgrade_required, unavailable]
         message: {type: string, minLength: 1}
         correlation_id: {type: string, minLength: 1, maxLength: 128}
         field: {type: string}

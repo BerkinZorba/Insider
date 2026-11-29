@@ -52,19 +52,17 @@ func parseListRequest(rawQuery string) (listRequest, *requestProblem) {
 	if problem != nil {
 		return listRequest{}, problem
 	}
-	result := listRequest{filter: filter, limit: defaultListLimit}
-	if value := query.Get("limit"); value != "" {
-		limit, err := strconv.Atoi(value)
-		if err != nil || limit < 1 || limit > maxListLimit {
-			return listRequest{}, invalidRequest("limit", "Must be an integer from 1 to 100")
-		}
-		result.limit = limit
+	limit, problem := pageLimit(query.Get("limit"))
+	if problem != nil {
+		return listRequest{}, problem
 	}
+	result := listRequest{filter: filter, limit: limit}
 	if value := query.Get("cursor"); value != "" {
-		result.after = decodeListCursor(value, filter)
-		if result.after == nil {
+		at, id, ok := decodePageCursor(value, listFilterDigest(filter))
+		if !ok {
 			return listRequest{}, invalidRequest("cursor", "Invalid cursor or cursor does not match the filters")
 		}
+		result.after = &repository.ListCursor{CreatedAt: at, ID: id}
 	}
 	return result, nil
 }
@@ -122,36 +120,50 @@ func parseFilterTime(query url.Values, field string) (*time.Time, *requestProble
 	return nil, invalidRequest(field, "Expected an RFC3339 timestamp")
 }
 
+func pageLimit(value string) (int, *requestProblem) {
+	if value == "" {
+		return defaultListLimit, nil
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit < 1 || limit > maxListLimit {
+		return 0, invalidRequest("limit", "Must be an integer from 1 to 100")
+	}
+	return limit, nil
+}
+
 func encodeListCursor(cursor repository.ListCursor, filter repository.ListFilter) string {
+	return encodePageCursor(cursor.CreatedAt, cursor.ID, listFilterDigest(filter))
+}
+
+func encodePageCursor(at time.Time, id, scope string) string {
 	token := listCursorToken{
-		Version: listCursorVersion, ID: cursor.ID, CreatedAt: formatCursorTime(&cursor.CreatedAt),
-		FilterDigest: listFilterDigest(filter),
+		Version: listCursorVersion, ID: id, CreatedAt: formatCursorTime(&at), FilterDigest: scope,
 	}
 	raw, _ := json.Marshal(token) // The token contains only strings and an integer.
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func decodeListCursor(value string, filter repository.ListFilter) *repository.ListCursor {
+func decodePageCursor(value, scope string) (time.Time, string, bool) {
 	if len(value) > maxCursorLength {
-		return nil
+		return time.Time{}, "", false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(value)
 	if err != nil || base64.RawURLEncoding.EncodeToString(raw) != value {
-		return nil
+		return time.Time{}, "", false
 	}
 	var token listCursorToken
-	if json.Unmarshal(raw, &token) != nil || token.Version != listCursorVersion || token.FilterDigest != listFilterDigest(filter) {
-		return nil
+	if json.Unmarshal(raw, &token) != nil || token.Version != listCursorVersion || token.FilterDigest != scope {
+		return time.Time{}, "", false
 	}
 	id, ok := canonicalUUID(token.ID)
 	if !ok || id != token.ID {
-		return nil
+		return time.Time{}, "", false
 	}
-	createdAt, err := time.Parse(time.RFC3339Nano, token.CreatedAt)
-	if err != nil || formatCursorTime(&createdAt) != token.CreatedAt {
-		return nil
+	at, err := time.Parse(time.RFC3339Nano, token.CreatedAt)
+	if err != nil || formatCursorTime(&at) != token.CreatedAt {
+		return time.Time{}, "", false
 	}
-	return &repository.ListCursor{CreatedAt: createdAt, ID: id}
+	return at, id, true
 }
 
 func listFilterDigest(filter repository.ListFilter) string {
