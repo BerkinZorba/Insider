@@ -1,17 +1,17 @@
 # Graph Report - Insider  (2026-11-29)
 
 ## Corpus Check
-- 61 files · ~31,669 words
+- 63 files · ~34,100 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 7 file(s) not represented in the graph (top: (none) 6, .toml 1)
 
 ## Summary
-- 563 nodes · 1842 edges · 32 communities (25 shown, 7 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 138 edges (avg confidence: 0.85)
+- 579 nodes · 1903 edges · 31 communities (25 shown, 6 thin omitted)
+- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 140 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `f1964aee`
+- Built from commit: `9cfd2ba1`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -28,15 +28,14 @@
 - provider-mock/main.go
 - worker
 - StartPostgres
-- api/doc.go
+- compose_test.go
 - pagination.go
-- .Send
+- Channel
 - context.Context
-- createAtomically
-- time.Time
+- repository/idempotency.go
 - time.Time
 - github.com/BerkinZorba/Insider
-- DeliveryMetrics
+- Worker
 - migrate
 - context.Context
 - db
@@ -50,11 +49,11 @@
 2. `NewHandler()` - 28 edges
 3. `Notification` - 27 edges
 4. `requestProblem` - 20 edges
-5. `serve()` - 20 edges
-6. `CreateInput` - 20 edges
-7. `StartPostgres()` - 17 edges
+5. `CreateInput` - 20 edges
+6. `serve()` - 20 edges
+7. `StartPostgres()` - 19 edges
 8. `Claim` - 16 edges
-9. `openQueueTest()` - 15 edges
+9. `Postgres` - 14 edges
 10. `assertAPIError()` - 14 edges
 
 ## Surprising Connections (you probably didn't know these)
@@ -72,19 +71,19 @@
 ## Import Cycles
 - None detected.
 
-## Communities (32 total, 7 thin omitted)
+## Communities (31 total, 6 thin omitted)
 
 ### Community 0 - "testing.T"
-Cohesion: 0.07
-Nodes (62): spaceReader, assertContractResponse(), loadContract(), TestContractCreate(), TestContractNotifications(), TestContractOperations(), assertAPIError(), assertReplay() (+54 more)
+Cohesion: 0.09
+Nodes (55): spaceReader, assertContractResponse(), loadContract(), TestContractCreate(), TestContractNotifications(), TestContractOperations(), assertAPIError(), assertReplay() (+47 more)
 
 ### Community 1 - "001_init.up.sql"
 Cohesion: 0.26
 Nodes (14): channel_rate_limits, delivery_attempts, delivery_attempts_open_idx, idempotency_keys, notification_batches, notifications, notifications_claim_idx, notifications_depth_idx (+6 more)
 
 ### Community 2 - "notifications_test.go"
-Cohesion: 0.16
-Nodes (11): Attempt, AttemptResult, Claim, checkLease(), WaitForClaim(), attemptDestination(), execFenced(), lockClaim() (+3 more)
+Cohesion: 0.28
+Nodes (7): Attempt, AttemptResult, Claim, checkLease(), attemptDestination(), execFenced(), lockClaim()
 
 ### Community 3 - "Progress"
 Cohesion: 0.05
@@ -99,8 +98,8 @@ Cohesion: 0.11
 Nodes (3): healthResponse, Outcome, ValidationError
 
 ### Community 6 - "Notification"
-Cohesion: 0.17
-Nodes (6): metricsSender, notificationStoreStub, Notification, scanNotification(), Sender, sendFunc
+Cohesion: 0.18
+Nodes (6): metricsSender, Result, readFinalResponse(), responseResult(), Notification, scanNotification()
 
 ### Community 7 - "bootstrap_test.sh"
 Cohesion: 0.67
@@ -111,52 +110,52 @@ Cohesion: 0.25
 Nodes (8): build, command, environment, image, ports, pull_policy, DATABASE_URL, api
 
 ### Community 10 - "provider-mock/main.go"
-Cohesion: 0.13
-Nodes (28): createHandler, createPayload, errorResponse, notificationHandler, operationsHandler, requestProblem, acceptNotification(), decodeBatch() (+20 more)
+Cohesion: 0.12
+Nodes (29): createHandler, createPayload, errorResponse, notificationHandler, operationsHandler, requestProblem, acceptNotification(), decodeBatch() (+21 more)
 
 ### Community 11 - "worker"
 Cohesion: 0.25
 Nodes (8): PROVIDER_URL, worker, build, command, environment, expose, image, pull_policy
 
 ### Community 12 - "StartPostgres"
-Cohesion: 0.09
-Nodes (43): main(), run(), main(), run(), Webhook, NewWebhook(), NewLogger(), BenchmarkBurstDispatch() (+35 more)
+Cohesion: 0.10
+Nodes (35): Webhook, NewWebhook(), BenchmarkBurstDispatch(), checkWindow(), runBurst(), TestBurstDispatch(), waitForBurst(), claimForTest() (+27 more)
 
-### Community 14 - "api/doc.go"
-Cohesion: 0.22
-Nodes (7): fixedSource, Delay(), retryAfterDelay(), TestDelayEqualJitter(), TestDelayRetryAfter(), TestBucketRollingWindowAndIdleCapacity(), waitForToken()
+### Community 14 - "compose_test.go"
+Cohesion: 0.19
+Nodes (13): notification, checkMetric(), checkWorkerMetrics(), docker(), request(), requestJSON(), requireJSON(), run() (+5 more)
 
 ### Community 15 - "pagination.go"
-Cohesion: 0.19
+Cohesion: 0.21
 Nodes (10): listCursorToken, listRequest, canonicalUUID(), decodeListCursor(), encodeListCursor(), formatCursorTime(), listFilterDigest(), parseFilterTime() (+2 more)
 
-### Community 16 - ".Send"
-Cohesion: 0.15
-Nodes (7): acceptanceID(), Result, readFinalResponse(), responseResult(), burstChannelTrace, burstSender, burstTrace
+### Community 16 - "Channel"
+Cohesion: 0.24
+Nodes (5): Channel, NotificationLogger(), WaitForClaim(), Postgres, ClaimStore
 
 ### Community 18 - "context.Context"
-Cohesion: 0.18
-Nodes (5): Dependencies, notificationRepository, notificationStoreStub, NotificationLogger(), Worker
+Cohesion: 0.20
+Nodes (3): notificationRepository, notificationStoreStub, notificationStoreStub
 
-### Community 19 - "createAtomically"
-Cohesion: 0.80
-Nodes (4): createAtomically(), finalizeReservation(), reserveOrReplay(), createOperation
+### Community 19 - "repository/idempotency.go"
+Cohesion: 0.22
+Nodes (10): acquirePermit(), assertBlocked(), dbTime(), nextTime(), openLimiters(), TestPostgresPermits(), createAtomically(), finalizeReservation() (+2 more)
 
 ### Community 20 - "time.Time"
-Cohesion: 0.13
-Nodes (11): notificationPageResponse, notificationResponse, Status, CanTransition(), TestTransitions(), ceilMicrosecond(), AcceptedBatch, AcceptedNotification (+3 more)
+Cohesion: 0.06
+Nodes (34): createRepository, notificationPageResponse, notificationResponse, fixedSource, Milestone 1 — Migrations, domain and repository, canonicalNotification, Delay(), retryAfterDelay() (+26 more)
 
-### Community 21 - "time.Time"
-Cohesion: 0.20
-Nodes (10): createRepository, Milestone 1 — Migrations, domain and repository, canonicalNotification, canonicalize(), hashCanonical(), HashCreate(), HashCreateBatch(), TestIdempotencyHashSeparatesOperationsAndBatchOrder() (+2 more)
+### Community 23 - "Worker"
+Cohesion: 0.16
+Nodes (11): Dependencies, main(), run(), main(), run(), NewLogger(), DeliveryMetrics, NewDeliveryMetrics() (+3 more)
 
 ### Community 25 - "migrate"
 Cohesion: 0.29
 Nodes (7): condition, db, command, depends_on, image, volumes, migrate
 
 ### Community 26 - "context.Context"
-Cohesion: 0.29
-Nodes (6): Channel, acquirePermit(), discardSession(), Postgres, lane, Permit
+Cohesion: 0.20
+Nodes (7): TestBucketRollingWindowAndIdleCapacity(), waitForToken(), discardSession(), Postgres, NewPostgres(), lane, Permit
 
 ### Community 27 - "db"
 Cohesion: 0.29
@@ -175,23 +174,23 @@ Cohesion: 0.40
 Nodes (5): healthcheck, interval, retries, test, timeout
 
 ## Knowledge Gaps
-- **9 isolated node(s):** `github.com/BerkinZorba/Insider`, `GOWORK`, `Go 1.25`, `PostgreSQL 17`, `Milestone 4: Delivery Gate and Bonuses` (+4 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 126 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **7 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **9 isolated node(s):** `github.com/BerkinZorba/Insider`, `GOWORK`, `Go 1.25`, `PostgreSQL 17`, `OpenAPI Contract` (+4 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 125 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **6 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `Insider One Notification System Implementation Plan` connect `Progress` to `time.Time`?**
-  _High betweenness centrality (0.108) - this node is a cross-community bridge._
+  _High betweenness centrality (0.105) - this node is a cross-community bridge._
 - **Are the 2 inferred relationships involving `Channel` (e.g. with `Milestone 1 — Migrations, domain and repository` and `TestValidationRejectsInvalidFields()`) actually correct?**
   _`Channel` has 2 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `github.com/BerkinZorba/Insider`, `GOWORK`, `Go 1.25` to the rest of the system?**
   _9 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `testing.T` be split into smaller, more focused modules?**
-  _Cohesion score 0.07473684210526316 - nodes in this community are weakly interconnected._
-- **Why does `Milestone 1 — Migrations, domain and repository` connect `time.Time` to `context.Context`, `Progress`, `time.Time`, `Notification`?**
-  _High betweenness centrality (0.098) - this node is a cross-community bridge._
+  _Cohesion score 0.08610400682011936 - nodes in this community are weakly interconnected._
+- **Why does `Milestone 1 — Migrations, domain and repository` connect `time.Time` to `Channel`, `Progress`, `Notification`?**
+  _High betweenness centrality (0.096) - this node is a cross-community bridge._
 - **Are the 23 inferred relationships involving `NewHandler()` (e.g. with `TestContractCreate()` and `TestContractNotifications()`) actually correct?**
   _`NewHandler()` has 23 INFERRED edges - model-reasoned connections that need verification._
 - **Should `Progress` be split into smaller, more focused modules?**

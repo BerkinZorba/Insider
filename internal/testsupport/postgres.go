@@ -54,7 +54,18 @@ func StartPostgres(t testing.TB) *Postgres {
 			t.Errorf("remove test PostgreSQL container: %v\n%s", err, out)
 		}
 	})
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	// Docker can briefly return an empty mapping after detached startup.
 	address := docker("port", name, "5432/tcp")
+	for address == "" {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("test PostgreSQL port binding did not appear: %v", ctx.Err())
+		case <-ticker.C:
+			address = docker("port", name, "5432/tcp")
+		}
+	}
 	if host, _, err := net.SplitHostPort(address); err != nil || host != "127.0.0.1" {
 		t.Fatalf("unexpected test PostgreSQL port binding %q", address)
 	}
@@ -64,8 +75,6 @@ func StartPostgres(t testing.TB) *Postgres {
 	}
 	dsn := u.String()
 
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
 	for {
 		attempt, cancel := context.WithTimeout(ctx, time.Second)
 		conn, err := pgx.Connect(attempt, dsn)

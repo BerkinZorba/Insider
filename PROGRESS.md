@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-[ ] Next is Milestone 4, task 4.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the Compose smoke test and README.
+Milestone 4.1 is complete. The final delivery gate remains open. See [the implementation plan](docs/plans/001-implementation-plan.md) for the remaining checks.
 
 ## Milestone 0 — Bootstrap
 
@@ -31,7 +31,7 @@
 
 ## Milestone 4 — Delivery gate and time-boxed bonuses
 
-- [ ] 4.1 Required Compose smoke and README
+- [x] 4.1 Required Compose smoke and README
 - [ ] 4.2 Optional scheduling
 - [ ] 4.3 Optional templates
 - [ ] 4.4 Optional CI
@@ -39,3 +39,10 @@
 - [ ] 4.6 Optional WebSocket status
 - [ ] 4.7 Optional OpenTelemetry
 - [ ] Final gate
+
+### Task 4.1 verification
+
+- A forced empty Docker port mapping reproduced the PostgreSQL fixture failure. Bounded polling resolved it, and `go test -race -count=1 ./...` passed.
+- The opt-in Compose smoke passed against the mock provider, including the README API examples, worker restart and cancellation, and API and worker metrics. The webhook README example was exercised against a local HTTP 202 stand-in. Both Compose projects were stopped with their PostgreSQL volumes preserved.
+- The burst test passed. Three benchmark samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 62.8–77.6 accepted attempts per second per channel and peaked at 81 in a rolling second.
+- `go vet ./...` passed. `golangci-lint run ./...` reported three existing unchecked connection closes in `internal/api/handlers_test.go` and `internal/api/ops_test.go`.
