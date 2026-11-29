@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/BerkinZorba/Insider/internal/repository"
 )
 
@@ -62,18 +63,21 @@ func NewHandler(deps Dependencies) *Handler {
 	live := newLiveHandler(deps.Repository)
 	ops := operationsHandler{repository: deps.Repository}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /notifications", create.create)
-	mux.HandleFunc("POST /notifications/batches", create.createBatch)
-	mux.HandleFunc("POST /templates", withCorrelation(templates.create))
-	mux.HandleFunc("GET /notifications", withCorrelation(notifications.list))
-	mux.HandleFunc("GET /notifications/{id}", withCorrelation(notifications.notificationOperation(notificationRepository.Get)))
-	mux.HandleFunc("GET /notifications/batches/{batch_id}", withCorrelation(notifications.getBatchStatus))
-	mux.HandleFunc("POST /notifications/{id}/cancel", withCorrelation(notifications.notificationOperation(notificationRepository.Cancel)))
-	mux.HandleFunc("GET /dlq", withCorrelation(dlq.list))
-	mux.HandleFunc("POST /dlq/{id}/replay", withCorrelation(dlq.replay))
-	mux.HandleFunc("GET /notifications/{id}/status/ws", withCorrelation(live.serve))
-	mux.HandleFunc("GET /health", ops.health)
-	mux.HandleFunc("GET /metrics", ops.metrics)
+	handle := func(pattern string, handler http.HandlerFunc) {
+		mux.HandleFunc(pattern, observability.TraceHTTP(pattern, handler))
+	}
+	handle("POST /notifications", create.create)
+	handle("POST /notifications/batches", create.createBatch)
+	handle("POST /templates", withCorrelation(templates.create))
+	handle("GET /notifications", withCorrelation(notifications.list))
+	handle("GET /notifications/{id}", withCorrelation(notifications.notificationOperation(notificationRepository.Get)))
+	handle("GET /notifications/batches/{batch_id}", withCorrelation(notifications.getBatchStatus))
+	handle("POST /notifications/{id}/cancel", withCorrelation(notifications.notificationOperation(notificationRepository.Cancel)))
+	handle("GET /dlq", withCorrelation(dlq.list))
+	handle("POST /dlq/{id}/replay", withCorrelation(dlq.replay))
+	handle("GET /notifications/{id}/status/ws", withCorrelation(live.serve))
+	handle("GET /health", ops.health)
+	handle("GET /metrics", ops.metrics)
 	return &Handler{mux: mux, live: live}
 }
 

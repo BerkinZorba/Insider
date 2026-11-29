@@ -31,6 +31,12 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger) (runErr error) {
+	shutdownTracing, err := observability.ConfigureTracing(ctx, "insider-worker")
+	if err != nil {
+		return err
+	}
+	defer observability.ShutdownTracing(shutdownTracing, logger)
+
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL must be configured")

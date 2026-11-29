@@ -94,7 +94,7 @@ func TestMigrations(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkReady(false)
-		if err := m.Force(4); err != nil {
+		if err := m.Force(5); err != nil {
 			t.Fatal(err)
 		}
 		checkReady(true)
@@ -154,8 +154,8 @@ func migrationRunnerAt(t *testing.T, dsn, dir string) *migrate.Migrate {
 func checkMigrationVersion(t *testing.T, m *migrate.Migrate) {
 	t.Helper()
 	version, dirty, err := m.Version()
-	if version != 4 || dirty || err != nil {
-		t.Fatalf("migration version = %d, dirty = %t, err = %v, want clean version 4", version, dirty, err)
+	if version != 5 || dirty || err != nil {
+		t.Fatalf("migration version = %d, dirty = %t, err = %v, want clean version 5", version, dirty, err)
 	}
 }
 

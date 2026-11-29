@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -72,10 +73,10 @@ type NotificationPage struct {
 
 const insertNotificationSQL = `
 	INSERT INTO notifications (id, batch_id, batch_position, recipient, channel, content, priority, correlation_id,
-		status, scheduled_at, available_at)
+		status, scheduled_at, available_at, trace_parent)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
 		(CASE WHEN $9::timestamptz IS NULL THEN 'pending' ELSE 'scheduled' END)::notification_status,
-		$9, COALESCE($9, now()))`
+		$9, COALESCE($9, now()), NULLIF($10, ''))`
 
 // Create accepts one notification and optionally saves its idempotency snapshot.
 func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, correlationID string) (AcceptedNotification, error) {
@@ -88,7 +89,7 @@ func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, co
 		}
 	}
 
-	return createAtomically(ctx, p.pool, singleOperation, key, hash, func(tx pgx.Tx) (AcceptedNotification, string, error) {
+	return createAtomically(ctx, p.pool, singleOperation, key, hash, func(ctx context.Context, tx pgx.Tx) (AcceptedNotification, string, error) {
 		content, err := contentForInsert(ctx, tx, input, nil)
 		if err != nil {
 			return AcceptedNotification{}, "", err
@@ -100,7 +101,7 @@ func (p *Postgres) Create(ctx context.Context, input domain.CreateInput, key, co
 		}
 		accepted := AcceptedNotification{ID: newID()}
 		err = tx.QueryRow(ctx, insertNotificationSQL+" RETURNING status, created_at",
-			accepted.ID, nil, nil, input.Recipient, input.Channel, content, input.Priority, correlationID, due,
+			accepted.ID, nil, nil, input.Recipient, input.Channel, content, input.Priority, correlationID, due, observability.TraceParent(ctx),
 		).Scan(&accepted.Status, &accepted.CreatedAt)
 		return accepted, accepted.ID, err
 	})
@@ -120,7 +121,7 @@ func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput,
 		}
 	}
 
-	return createAtomically(ctx, p.pool, batchOperation, key, hash, func(tx pgx.Tx) (AcceptedBatch, string, error) {
+	return createAtomically(ctx, p.pool, batchOperation, key, hash, func(ctx context.Context, tx pgx.Tx) (AcceptedBatch, string, error) {
 		accepted := AcceptedBatch{BatchID: newID(), NotificationIDs: make([]string, len(inputs))}
 		err := tx.QueryRow(ctx, `
 			INSERT INTO notification_batches (id, item_count, correlation_id)
@@ -132,6 +133,7 @@ func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput,
 		var inserts pgx.Batch
 		var now time.Time
 		templates := make(map[string]templateText)
+		traceParent := observability.TraceParent(ctx)
 		for i, input := range inputs {
 			content, err := contentForInsert(ctx, tx, input, templates)
 			if err != nil {
@@ -144,7 +146,7 @@ func (p *Postgres) CreateBatch(ctx context.Context, inputs []domain.CreateInput,
 			id := newID()
 			accepted.NotificationIDs[i] = id
 			inserts.Queue(insertNotificationSQL, id, accepted.BatchID, i+1,
-				input.Recipient, input.Channel, content, input.Priority, correlationID, due)
+				input.Recipient, input.Channel, content, input.Priority, correlationID, due, traceParent)
 		}
 		if err := tx.SendBatch(ctx, &inserts).Close(); err != nil {
 			return AcceptedBatch{}, "", fmt.Errorf("insert batch members: %w", err)
@@ -187,7 +189,7 @@ func newID() string {
 
 const notificationColumnsSQL = `id, batch_id, batch_position, recipient, channel, content, priority, status, correlation_id,
 		attempt_count, available_at, scheduled_at, lease_token, lease_expires_at, provider_message_id,
-		failure_reason, dead_lettered_at, created_at, updated_at, replay_of`
+		failure_reason, dead_lettered_at, created_at, updated_at, replay_of, COALESCE(trace_parent, '')`
 
 const selectNotificationsSQL = "SELECT " + notificationColumnsSQL + " FROM notifications"
 
@@ -207,7 +209,7 @@ func scanNotification(row pgx.Row) (domain.Notification, error) {
 	var n domain.Notification
 	err := row.Scan(&n.ID, &n.BatchID, &n.BatchPosition, &n.Recipient, &n.Channel, &n.Content, &n.Priority,
 		&n.Status, &n.CorrelationID, &n.AttemptCount, &n.AvailableAt, &n.ScheduledAt, &n.LeaseToken,
-		&n.LeaseExpiresAt, &n.ProviderMessageID, &n.FailureReason, &n.DeadLetteredAt, &n.CreatedAt, &n.UpdatedAt, &n.ReplayOf)
+		&n.LeaseExpiresAt, &n.ProviderMessageID, &n.FailureReason, &n.DeadLetteredAt, &n.CreatedAt, &n.UpdatedAt, &n.ReplayOf, &n.TraceParent)
 	return n, err
 }
 

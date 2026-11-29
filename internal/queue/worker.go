@@ -14,6 +14,9 @@ import (
 	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/BerkinZorba/Insider/internal/ratelimit"
 	"github.com/BerkinZorba/Insider/internal/repository"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const claimPollInterval = 50 * time.Millisecond
@@ -134,24 +137,41 @@ func (w *Worker) runChannel(intake, work context.Context, channel domain.Channel
 
 func (w *Worker) process(intake, work context.Context, claim domain.Claim) {
 	n := claim.Notification
+	work = observability.ContextWithTraceParent(work, n.TraceParent)
+	work, span := observability.Tracer().Start(work, "notification.deliver", trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(attribute.String("notification.id", n.ID), attribute.String("notification.channel", string(n.Channel))))
+	defer span.End()
+	if n.BatchID != nil {
+		span.SetAttributes(attribute.String("notification.batch.id", *n.BatchID))
+	}
 	log := observability.NotificationLogger(w.logger, n.CorrelationID, n.ID, n.Channel)
 	attempt, result, duration, err := w.dispatch(intake, work, claim, log)
 	dbCtx, cancelDB := context.WithTimeout(work, dbOperationLimit)
 	defer cancelDB()
 	if err != nil {
+		span.SetAttributes(attribute.String("delivery.outcome", "deferred"))
 		if intake.Err() == nil && !errors.Is(err, repository.ErrStaleClaim) {
+			span.SetStatus(codes.Error, "")
 			log.Warn("dispatch deferred")
 		}
 		if err := w.store.ReleaseClaim(dbCtx, claim); err != nil && !errors.Is(err, repository.ErrStaleClaim) {
+			span.SetStatus(codes.Error, "")
 			log.Warn("release unstarted notification failed")
 		}
 		return
+	}
+
+	span.SetAttributes(attribute.Int("notification.attempt", int(attempt.Number)),
+		attribute.String("delivery.outcome", string(result.Outcome)))
+	if result.Outcome != domain.OutcomeAccepted {
+		span.SetStatus(codes.Error, "")
 	}
 
 	var nextAt time.Time
 	if result.Outcome == domain.OutcomeTransient && attempt.Number < domain.MaxAttempts {
 		now, err := w.store.DatabaseTime(dbCtx)
 		if err != nil {
+			span.SetStatus(codes.Error, "")
 			log.Warn("read retry clock failed")
 			return
 		}
@@ -159,6 +179,7 @@ func (w *Worker) process(intake, work context.Context, claim domain.Claim) {
 		nextAt = now.Add(delivery.Delay(int(attempt.Number), now, result.RetryAfter, rng))
 	}
 	if err := w.store.FinishAttempt(dbCtx, claim, attempt, result, nextAt); err != nil {
+		span.SetStatus(codes.Error, "")
 		log.Warn("persist attempt result failed", "attempt", attempt.Number)
 		return
 	}

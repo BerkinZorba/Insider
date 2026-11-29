@@ -17,6 +17,10 @@ import (
 	"time"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // AttemptTimeout is the maximum time for an attempt, including rate admission.
@@ -70,7 +74,20 @@ var errWriteUnconfirmed = errors.New("webhook request write was not confirmed")
 
 // Send performs one POST. onWritten runs once at the write result or on exit
 // with an error when the transport could not confirm the write.
-func (w *Webhook) Send(ctx context.Context, n domain.Notification, onWritten func(error)) Result {
+func (w *Webhook) Send(ctx context.Context, n domain.Notification, onWritten func(error)) (result Result) {
+	ctx, span := observability.Tracer().Start(ctx, "webhook.send", trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("http.request.method", http.MethodPost)))
+	defer func() {
+		span.SetAttributes(attribute.String("delivery.outcome", string(result.Outcome)))
+		if result.HTTPStatus != 0 {
+			span.SetAttributes(attribute.Int("http.response.status_code", result.HTTPStatus))
+		}
+		if result.Outcome != OutcomeAccepted {
+			span.SetStatus(codes.Error, "")
+		}
+		span.End()
+	}()
+
 	ctx, cancel := context.WithTimeout(ctx, AttemptTimeout)
 	defer cancel()
 
@@ -112,6 +129,9 @@ func (w *Webhook) Send(ctx context.Context, n domain.Notification, onWritten fun
 		return Result{Outcome: OutcomePermanent, ErrorCode: "invalid_request"}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if parent := observability.TraceParent(ctx); parent != "" {
+		req.Header.Set("traceparent", parent)
+	}
 	req.Close = true
 
 	conn, err := w.connect(ctx)

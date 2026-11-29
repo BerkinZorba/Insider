@@ -148,8 +148,19 @@ A conforming webhook `202` marks the notification `delivered`, meaning the provi
 | --- | --- |
 | `DATABASE_URL` | Required by the API and worker when run directly. Compose supplies a PostgreSQL URL on the internal network. |
 | `PROVIDER_URL` | Required by the standalone worker. In Compose, an empty or unset value selects `http://provider-mock:8081/`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional HTTP(S) base URL for an OTLP/HTTP collector. Compose passes it to the API, worker, and mock provider. |
 | `TEST_DATABASE_URL` | Optional PostgreSQL admin URL for integration tests. Use a test server where the user can create disposable databases. With no override, the fixtures start PostgreSQL in Docker. |
 | `RUN_COMPOSE_SMOKE` | Set to `1` to enable the smoke test against the running mock stack. |
+
+## Export traces
+
+Tracing export is disabled by default. To enable it, set `OTEL_EXPORTER_OTLP_ENDPOINT` to a collector reachable from the application. Insider sends OTLP/HTTP protobuf spans to `/v1/traces` under that base URL. With Docker Desktop and a collector listening on the host, run:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4318 docker compose up -d --build
+```
+
+Look for the `insider-api`, `insider-worker`, and `insider-provider-mock` services. The API reads valid W3C `traceparent` headers. PostgreSQL stores the enqueue span context with each new notification, and the worker continues that trace across retries and injects `traceparent` into the webhook POST. Services receiving that POST can continue the trace. Spans carry route templates, notification IDs, and delivery outcomes. Payloads, recipients, idempotency keys, raw URLs, and baggage stay outside the application spans.
 
 ## Test and lint
 

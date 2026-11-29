@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -72,7 +73,7 @@ func (p *Postgres) ReplayDeadLetter(ctx context.Context, sourceID, key, correlat
 		return AcceptedReplay{}, ErrReplayKey
 	}
 	hash := sha256.Sum256([]byte(sourceID))
-	return createAtomically(ctx, p.pool, replayOperation, key, hash, func(tx pgx.Tx) (AcceptedReplay, string, error) {
+	return createAtomically(ctx, p.pool, replayOperation, key, hash, func(ctx context.Context, tx pgx.Tx) (AcceptedReplay, string, error) {
 		var status domain.Status
 		var reason *string
 		err := tx.QueryRow(ctx, `
@@ -89,14 +90,14 @@ func (p *Postgres) ReplayDeadLetter(ctx context.Context, sourceID, key, correlat
 
 		result := AcceptedReplay{AcceptedNotification: AcceptedNotification{ID: newID()}, ReplayOf: sourceID}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO notifications (id, recipient, channel, content, priority, correlation_id, replay_of)
-			SELECT $1, n.recipient, n.channel, n.content, n.priority, $2, n.id
+			INSERT INTO notifications (id, recipient, channel, content, priority, correlation_id, replay_of, trace_parent)
+			SELECT $1, n.recipient, n.channel, n.content, n.priority, $2, n.id, NULLIF($4, '')
 			FROM notifications AS n
 			WHERE n.id = $3 AND NOT EXISTS (
 				SELECT 1 FROM delivery_attempts AS a WHERE a.notification_id = n.id
 					AND (a.outcome IS NULL OR a.outcome IN ('unknown', 'accepted'))
 			)
-			RETURNING status, created_at`, result.ID, correlationID, sourceID).Scan(&result.Status, &result.CreatedAt)
+			RETURNING status, created_at`, result.ID, correlationID, sourceID, observability.TraceParent(ctx)).Scan(&result.Status, &result.CreatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return AcceptedReplay{}, "", ErrReplayConflict
 		}

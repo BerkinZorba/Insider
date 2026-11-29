@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // ErrIdempotencyConflict means the key belongs to a different request in the same operation.
@@ -30,9 +32,11 @@ func createAtomically[T any](
 	operation createOperation,
 	key string,
 	hash [sha256.Size]byte,
-	create func(pgx.Tx) (T, string, error),
-) (T, error) {
-	var result T
+	create func(context.Context, pgx.Tx) (T, string, error),
+) (result T, resultErr error) {
+	ctx, span := observability.StartDBSpan(ctx, "postgres.enqueue")
+	defer func() { observability.EndDBSpan(span, resultErr) }()
+	span.SetAttributes(attribute.String("notification.enqueue.operation", string(operation)))
 	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
 		if key != "" {
 			replayed, err := reserveOrReplay(ctx, tx, operation, key, hash, &result)
@@ -41,7 +45,7 @@ func createAtomically[T any](
 			}
 		}
 
-		accepted, id, err := create(tx)
+		accepted, id, err := create(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -50,6 +54,11 @@ func createAtomically[T any](
 				return err
 			}
 		}
+		idKey := "notification.id"
+		if operation == batchOperation {
+			idKey = "notification.batch.id"
+		}
+		span.SetAttributes(attribute.String(idKey, id))
 		result = accepted
 		return nil
 	})

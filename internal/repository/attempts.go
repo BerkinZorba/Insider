@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BerkinZorba/Insider/internal/domain"
+	"github.com/BerkinZorba/Insider/internal/observability"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -17,7 +18,10 @@ var readCommitted = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}
 
 // BeginAttempt records the first attempt for a claim and consumes one attempt
 // from its notification. The lease must cover the maximum send time plus a margin.
-func (p *Postgres) BeginAttempt(ctx context.Context, claim domain.Claim) (domain.Attempt, error) {
+func (p *Postgres) BeginAttempt(ctx context.Context, claim domain.Claim) (_ domain.Attempt, resultErr error) {
+	ctx, span := observability.StartDBSpan(ctx, "postgres.begin_attempt")
+	defer func() { observability.EndDBSpan(span, resultErr) }()
+
 	const increment = `
 		UPDATE notifications
 		SET attempt_count = attempt_count + 1, updated_at = clock_timestamp()
@@ -53,7 +57,10 @@ func (p *Postgres) BeginAttempt(ctx context.Context, claim domain.Claim) (domain
 
 // FinishAttempt persists the notification state and attempt outcome atomically.
 // nextAt is the DB-clock time of the next retry, when another attempt is allowed.
-func (p *Postgres) FinishAttempt(ctx context.Context, claim domain.Claim, attempt domain.Attempt, result domain.AttemptResult, nextAt time.Time) error {
+func (p *Postgres) FinishAttempt(ctx context.Context, claim domain.Claim, attempt domain.Attempt, result domain.AttemptResult, nextAt time.Time) (resultErr error) {
+	ctx, span := observability.StartDBSpan(ctx, "postgres.finish_attempt")
+	defer func() { observability.EndDBSpan(span, resultErr) }()
+
 	if attempt.NotificationID != claim.Notification.ID || attempt.LeaseToken != claim.Token {
 		return ErrStaleClaim
 	}

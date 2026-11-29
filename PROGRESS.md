@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-Milestone 4 passed its final delivery gate with scheduling, templates, CI, dead-letter inspection and replay, and WebSocket status. Optional OpenTelemetry remains open in [the implementation plan](docs/plans/001-implementation-plan.md).
+All [Milestone 4 tasks](docs/plans/001-implementation-plan.md) are complete. The final delivery gate passed with opt-in OpenTelemetry tracing.
 
 ## Milestone 0 — Bootstrap
 
@@ -37,7 +37,7 @@ Milestone 4 passed its final delivery gate with scheduling, templates, CI, dead-
 - [x] 4.4 Optional CI
 - [x] 4.5 Optional DLQ inspection/replay
 - [x] 4.6 Optional WebSocket status
-- [ ] 4.7 Optional OpenTelemetry
+- [x] 4.7 Optional OpenTelemetry
 - [x] Final gate
 
 ### Task 4.1 verification
@@ -60,3 +60,10 @@ Milestone 4 passed its final delivery gate with scheduling, templates, CI, dead-
 - With Go 1.25.14 on Linux and PostgreSQL 17, `go test -race -count=1 ./...`, `go vet ./...`, and `golangci-lint run ./...` passed with zero warnings or lint issues. Graphify refreshed the code graph and retained every existing SQL node.
 - The Compose smoke and README API examples passed. A real worker delivered a DLQ replacement while the WebSocket reported `pending`, `processing`, and `delivered`. Stopping the API closed the active socket with code `1001`. The webhook example passed against a local HTTP 202 stand-in, and the Compose data volume was retained.
 - Three benchmark samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 70.1–75.9 accepted attempts per second per channel and peaked at 81 in a rolling second.
+
+### Task 4.7 and final gate verification
+
+- The tracing tests failed before implementation and passed afterward. They verify the W3C parent chain through HTTP acceptance, PostgreSQL enqueue and attempts, worker delivery, and the webhook. They also cover idempotent retry, span redaction, outcome labels, disabled export, and OTLP export on shutdown.
+- With Go 1.25.14 on Linux and PostgreSQL 17, `go test -race -count=1 ./...`, `go vet ./...`, and `golangci-lint run ./...` passed with zero warnings or lint issues. Graphify refreshed the code graph and retained the existing SQL nodes.
+- The default Compose smoke passed with export disabled. With export enabled, a local OTLP receiver captured the API, worker, and mock provider in one trace. A WebSocket upgrade succeeded with tracing active, and the webhook example passed against a local HTTP 202 stand-in. The Compose data volume was retained.
+- Three benchmark samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 67.9–75.9 accepted attempts per second per channel and peaked at 80 in a rolling second.

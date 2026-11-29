@@ -43,6 +43,7 @@ type Notification struct {
 	Priority          Priority
 	Status            Status
 	CorrelationID     string
+	TraceParent       string
 	AttemptCount      int16
 	AvailableAt       time.Time
 	ScheduledAt       *time.Time
