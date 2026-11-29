@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-[ ] Next is Milestone 1, task 1.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the migration and domain tests.
+[ ] Next is Milestone 3, task 3.1. Read the active section of [the implementation plan](docs/plans/001-implementation-plan.md) and its linked specs before starting the create and batch endpoint tests.
 
 ## Milestone 0 — Bootstrap
 
@@ -11,16 +11,16 @@
 
 ## Milestone 1 — Migrations, domain and repository
 
-- [ ] 1.1 Schema and domain
-- [ ] 1.2 Atomic writes and reads
-- [ ] Milestone 1 gate
+- [x] 1.1 Schema and domain
+- [x] 1.2 Atomic writes and reads
+- [x] Milestone 1 gate
 
 ## Milestone 2 — Claim, pace, deliver and recover
 
-- [ ] 2.1 Priority claim and cancellation
-- [ ] 2.2 Rate limiter and webhook
-- [ ] 2.3 Fenced attempt lifecycle, DLQ and shutdown
-- [ ] Milestone 2 gate
+- [x] 2.1 Priority claim and cancellation
+- [x] 2.2 Rate limiter and webhook
+- [x] 2.3 Fenced attempt lifecycle, DLQ and shutdown
+- [x] Milestone 2 gate
 
 ## Milestone 3 — HTTP and operations
 
