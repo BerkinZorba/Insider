@@ -133,6 +133,8 @@ go vet ./...
 golangci-lint run ./...
 ```
 
+The [Go CI workflow](.github/workflows/ci.yml) runs these checks on Docker-capable Ubuntu runners with Go `1.25.14` and golangci-lint `v2.15.0`.
+
 Run the Compose smoke against a local mock stack. It stops and starts the worker to check queued work and cancellation, scrapes both metrics endpoints, and executes the Bash block under **Try the API**.
 
 ```bash

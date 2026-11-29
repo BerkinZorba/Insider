@@ -2,7 +2,7 @@
 
 ## Current Focus
 
-Milestone 4.1 is complete. The final delivery gate remains open. See [the implementation plan](docs/plans/001-implementation-plan.md) for the remaining checks.
+Milestone 4 passed its final delivery gate with scheduling, templates, and CI. See [the implementation plan](docs/plans/001-implementation-plan.md) for the optional tasks still available.
 
 ## Milestone 0 — Bootstrap
 
@@ -34,11 +34,11 @@ Milestone 4.1 is complete. The final delivery gate remains open. See [the implem
 - [x] 4.1 Required Compose smoke and README
 - [x] 4.2 Optional scheduling
 - [x] 4.3 Optional templates
-- [ ] 4.4 Optional CI
+- [x] 4.4 Optional CI
 - [ ] 4.5 Optional DLQ inspection/replay
 - [ ] 4.6 Optional WebSocket status
 - [ ] 4.7 Optional OpenTelemetry
-- [ ] Final gate
+- [x] Final gate
 
 ### Task 4.1 verification
 
@@ -46,3 +46,10 @@ Milestone 4.1 is complete. The final delivery gate remains open. See [the implem
 - The opt-in Compose smoke passed against the mock provider, including the README API examples, worker restart and cancellation, and API and worker metrics. The webhook README example was exercised against a local HTTP 202 stand-in. Both Compose projects were stopped with their PostgreSQL volumes preserved.
 - The burst test passed. Three benchmark samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 62.8–77.6 accepted attempts per second per channel and peaked at 81 in a rolling second.
 - `go vet ./...` passed. `golangci-lint run ./...` reported three existing unchecked connection closes in `internal/api/handlers_test.go` and `internal/api/ops_test.go`.
+
+### Final gate verification
+
+- Scheduling and template tests failed for the missing behavior before implementation and passed after it. They cover eligibility at the requested time, cancellation while waiting, single-pass substitution, batch atomicity, and idempotent replay.
+- The uncached race suite, `go vet ./...`, `golangci-lint run ./...` with zero issues, and `actionlint .github/workflows/ci.yml` passed. The workflow also passed under `act` on a local Docker-backed Ubuntu runner with Go 1.25.14 and disposable PostgreSQL 17. The GitHub-hosted run is pending.
+- The Compose smoke passed again after migration 002 preserved all 15 existing notification rows. The scheduling and template README examples passed against the mock, and the webhook example passed against a local HTTP 202 stand-in. Both project volumes were retained.
+- The burst test passed. Three samples of 1,000 notifications per channel on an Apple M3 Pro with Docker Desktop sustained 60.4–75.0 accepted attempts per second per channel and peaked at 81 in a rolling second.
